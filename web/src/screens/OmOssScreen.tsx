@@ -3,6 +3,7 @@ import HemFlikar, { gaTill } from "../components/HemFlikar";
 import SprakKnapp from "../components/SprakKnapp";
 import { useLang } from "../lib/i18n";
 import { usePageTitle } from "../lib/pageTitle";
+import { useViewMode } from "../lib/viewMode";
 import "./om-oss.css";
 
 /**
@@ -244,14 +245,18 @@ function CountUp({ value }: { value: string }) {
 export default function OmOssScreen() {
   const { lang } = useLang();
   const a = lang === "sv" ? SV : EN;
+  const dator = useViewMode() === "desktop";
   usePageTitle(a.title);
 
   return (
     <div className="om-oss">
-      {/* Språkknappen ovanför raden på telefonen, i raden på bredare skärmar. Se components/SprakKnapp. */}
-      <div className="oo-wrap sprak-rad sprak-rad-oo">
-        <SprakKnapp variant="ovanfor" />
-      </div>
+      {/* Språkknappen ovanför raden i mobilvyn, i raden i datorvyn — samma val som startsidan gör, så att
+          flikarna står på exakt samma ställe på alla tre sidorna. Se components/SprakKnapp. */}
+      {!dator && (
+        <div className="oo-wrap sprak-rad sprak-rad-oo">
+          <SprakKnapp />
+        </div>
+      )}
       <div className="oo-wrap oo-bar">
         <a
           href="/"
@@ -264,7 +269,7 @@ export default function OmOssScreen() {
           loopa
         </a>
         <HemFlikar aktiv="om-oss" />
-        <SprakKnapp variant="rad" />
+        {dator && <SprakKnapp />}
       </div>
 
       {/* Hero */}

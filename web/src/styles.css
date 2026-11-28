@@ -653,6 +653,24 @@ body {
 @media (max-width: 380px) {
   .hem-flik { padding: 7px 12px; }
 }
+/*
+  SAMMA PLATS PÅ ALLA TRE SIDORNA. Sälj står i startsidans `.home-bar`, Om oss och Tjäna i `.oo-bar`,
+  och raderna bär olika saker till höger (profilbricka och "Letar du möbel?" mot bara språkknappen).
+  I flödet med `space-between` flyttade flikarna sig därför när man bytte flik. Nu lyfts de ur flödet
+  och centreras på radens mitt — som är fönstrets mitt på båda sidorna — och raderna har samma höjd
+  (profilbrickans 48px) och samma avstånd uppifrån (se om-oss.css). Lodrätt står flikarna kvar där
+  flexraden hade centrerat dem: `top` lämnas orörd.
+*/
+.home-bar, .oo-bar { position: relative; box-sizing: content-box; min-height: 48px; }
+.home-bar > .hem-flikar, .oo-bar > .hem-flikar { position: absolute; left: 50%; transform: translateX(-50%); }
+/* Telefonen: mitten av fönstret krockar med ordmärket. Flikarna flyttas en bit åt höger, lika mycket
+   på alla sidor, och blir något smalare så att de ryms mellan ordmärket och profilbrickan. */
+@media (max-width: 479px) {
+  .home-bar > .hem-flikar, .oo-bar > .hem-flikar { left: calc(50% + 12px); }
+}
+@media (max-width: 479px) and (min-width: 381px) {
+  .hem-flik { padding: 7px 13px; }
+}
 
 /* ---- språkknappen: SV | EN (components/SprakKnapp) ----
    Samma pillerform som flikarna bredvid, men mindre och dämpad: den ska gå att hitta, inte tävla

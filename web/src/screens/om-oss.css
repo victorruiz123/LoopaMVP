@@ -306,10 +306,13 @@
    Syns bara på smala skärmar, där den står överst och tar över safe-area-marginalen från raden
    under. Samma lager som topplisten, annars målas bakgrundens former ovanpå knappen. */
 .sprak-rad-oo { position: relative; z-index: 2; }
-@media (max-width: 639px) {
-  .sprak-rad-oo { padding-top: calc(12px + env(safe-area-inset-top)); margin-bottom: 0; }
-  .sprak-rad-oo + .oo-bar { padding-top: 10px; }
-}
-@media (min-width: 640px) {
-  .sprak-rad-oo { display: none; }
+/* Raden finns bara i mobilvyn (sidan ritar den då, se OmOssScreen/AffiliateScreen). Måtten är
+   startsidans: 16px + safe-area ovanför knappen; avståndet ner till topplisten ger `.sprak-rad`. Det och
+   datorvyns avstånd nedan är vad som håller flikarna på exakt samma höjd som på startsidan. */
+.sprak-rad-oo { padding-top: calc(16px + env(safe-area-inset-top)); }
+.sprak-rad-oo + .oo-bar { padding-top: 0; }
+/* Datorvyn: samma avstånd uppifrån som startsidans `.home` (styles.css). */
+[data-view="desktop"] .oo-bar { padding-top: clamp(26px, 2vw, 40px); }
+@media (max-height: 700px) {
+  [data-view="desktop"] .oo-bar { padding-top: 20px; }
 }

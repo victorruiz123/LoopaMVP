@@ -7,6 +7,7 @@ import { getMinAffiliate } from "../api";
 import { useAuth } from "../auth/AuthProvider";
 import { useLang } from "../lib/i18n";
 import { usePageTitle } from "../lib/pageTitle";
+import { useViewMode } from "../lib/viewMode";
 import type { MinAffiliate } from "../types";
 import "./om-oss.css";
 import "./affiliate.css";
@@ -749,6 +750,7 @@ function DinLank({ l }: { l: Innehall["lank"] }) {
 export default function AffiliateScreen() {
   const { lang } = useLang();
   const a = lang === "sv" ? SV : EN;
+  const dator = useViewMode() === "desktop";
   usePageTitle(a.title);
   const rot = useRef<HTMLDivElement>(null);
   // Ljuskäglan i heron följer pekaren (bara mus, inte touch).
@@ -762,10 +764,13 @@ export default function AffiliateScreen() {
 
   return (
     <div ref={rot} className="om-oss af">
-      {/* Språkknappen ovanför raden på telefonen, i raden på bredare skärmar. Se components/SprakKnapp. */}
-      <div className="oo-wrap sprak-rad sprak-rad-oo">
-        <SprakKnapp variant="ovanfor" />
-      </div>
+      {/* Språkknappen ovanför raden i mobilvyn, i raden i datorvyn — samma val som startsidan gör, så att
+          flikarna står på exakt samma ställe på alla tre sidorna. Se components/SprakKnapp. */}
+      {!dator && (
+        <div className="oo-wrap sprak-rad sprak-rad-oo">
+          <SprakKnapp />
+        </div>
+      )}
       <div className="oo-wrap oo-bar">
         <a
           href="/"
@@ -778,7 +783,7 @@ export default function AffiliateScreen() {
           loopa
         </a>
         <HemFlikar aktiv="affiliate" />
-        <SprakKnapp variant="rad" />
+        {dator && <SprakKnapp />}
       </div>
 
       {/* Hero */}
