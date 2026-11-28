@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-const { arDags, byggBrev, inomSkickfonstret, summaFor, titelFor } = await import("../server/src/statistikBrev.js");
+const { arDags, byggBrev, harStartat, inomSkickfonstret, summaFor, titelFor } = await import("../server/src/statistikBrev.js");
 import type { Mobel } from "../server/src/statistikBrev.js";
 import type { ConditionJob } from "../server/src/types.js";
 
@@ -97,10 +97,24 @@ test("takten: dags efter rätt antal dagar, aldrig när avstängt", () => {
   assert.equal(arDags(null, nu, 0), false);
 });
 
-test("skickfönstret är 08–20 svensk tid", () => {
-  assert.equal(inomSkickfonstret(new Date("2026-11-23T08:00:00.000Z")), true); // 09 i Stockholm
-  assert.equal(inomSkickfonstret(new Date("2026-11-23T02:00:00.000Z")), false); // 03
-  assert.equal(inomSkickfonstret(new Date("2026-11-23T19:30:00.000Z")), false); // 20:30
+test("skickfönstret: från 18:00 svensk tid och två timmar framåt", () => {
+  assert.equal(inomSkickfonstret(new Date("2026-11-23T16:59:00.000Z"), "18:00"), false); // 17:59 i Stockholm
+  assert.equal(inomSkickfonstret(new Date("2026-11-23T17:00:00.000Z"), "18:00"), true); // 18:00
+  assert.equal(inomSkickfonstret(new Date("2026-11-23T18:50:00.000Z"), "18:00"), true); // 19:50
+  assert.equal(inomSkickfonstret(new Date("2026-11-23T19:00:00.000Z"), "18:00"), false); // 20:00
+  assert.equal(inomSkickfonstret(new Date("2026-06-23T16:10:00.000Z"), "18:00"), true); // sommartid: 18:10
+  assert.equal(inomSkickfonstret(new Date("2026-11-23T02:00:00.000Z"), "18:00"), false); // 03
+});
+
+test("startdagen: inget före STATISTIK_BREV_FORST, svensk dag", () => {
+  assert.equal(harStartat(new Date("2026-12-01T22:59:00.000Z"), "2026-12-02"), false); // 23:59 1 dec
+  assert.equal(harStartat(new Date("2026-12-01T23:00:00.000Z"), "2026-12-02"), true); // 00:00 2 dec
+  assert.equal(harStartat(new Date("2026-11-28T12:00:00.000Z"), null), true);
+});
+
+test("takten glider inte: brevet 18:05 är dags igen 18:00 fyra dagar senare", () => {
+  assert.equal(arDags("2026-12-02T17:05:00.000Z", new Date("2026-12-06T17:00:00.000Z"), 4), true);
+  assert.equal(arDags("2026-12-02T17:05:00.000Z", new Date("2026-12-05T17:00:00.000Z"), 4), false);
 });
 
 test("titeln: annonsrubrik, annars märke och modell", () => {

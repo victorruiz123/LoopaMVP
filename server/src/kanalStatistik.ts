@@ -401,16 +401,8 @@ export function startKanalStatistik(): void {
     } catch (err) {
       console.warn(`[kanalstatistik] svepet föll: ${err instanceof Error ? err.message : String(err)}`);
     }
-    // Statistikbrevet till säljarna, ur siffrorna som just lästes. Av som förval — se statistikBrev.ts.
-    try {
-      const { brevDagar, skickaStatistikBrev } = await import("./statistikBrev.js");
-      if (brevDagar() > 0) {
-        const b = await skickaStatistikBrev();
-        if (b.skickade || b.fel || b.vantar || /gick inte att läsa/.test(b.detalj)) console.info(`[statistikbrev] ${b.detalj}`);
-      }
-    } catch (err) {
-      console.warn(`[statistikbrev] föll: ${err instanceof Error ? err.message : String(err)}`);
-    }
+    // Statistikbrevet har en egen klocka (statistikBrev.ts `startStatistikBrev`), så det går på ett
+    // fast klockslag och inte när svepet råkar bli klart.
   };
   setTimeout(() => void varv(), 10 * 60_000).unref();
   setInterval(() => void varv(), timmar * 3_600_000).unref();

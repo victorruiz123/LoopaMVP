@@ -14,9 +14,14 @@
  * har inget att jämföra med och visar bara talen.
  *
  * TAKTEN är STATISTIK_BREV_DAGAR (dagar mellan två brev till samma adress). FÖRVALET ÄR 0 = AV:
- * brevet går till riktiga kunder så fort EMAIL_PROVIDER=gmail, och det ska vara ett aktivt beslut att
- * slå på det, inte något som följer med en utrullning. Kontrollen körs efter varje statistiksvep,
- * men brev går bara ut mellan 08 och 20 svensk tid — ingen vill ha ett siffermejl klockan tre.
+ * brevet går till riktiga kunder så fort EMAIL_PROVIDER=gmail/smtp, och det ska vara ett aktivt beslut
+ * att slå på det, inte något som följer med en utrullning.
+ *
+ * KLOCKSLAGET är STATISTIK_BREV_TID (svensk tid, förval 18:00). `startStatistikBrev` tittar var tionde
+ * minut och släpper fram brevet från klockslaget och två timmar framåt — så brevet går 18:00 och inte
+ * när ett statistiksvep råkar bli klart, och en omstart 18:30 tappar inte dagens brev. Fyra dagar
+ * räknas med en timmes marginal, så brevet glider inte: 18:05 i dag blir 18:00 om fyra dagar.
+ * STATISTIK_BREV_FORST (ÅÅÅÅ-MM-DD) är första dagen något får skickas; före den väntar brevet.
  *
  * AVREGISTRERING: adresser i data/statistikbrev/avregistrerade.json (en JSON-lista) får inga brev.
  * Brevet bär en signerad länk och List-Unsubscribe-huvuden som lägger in adressen där — se
@@ -250,10 +255,40 @@ export function arDags(senast: string | null | undefined, nu: Date, dagar: numbe
   return nu.getTime() - new Date(senast).getTime() >= dagar * 86_400_000 - 3_600_000;
 }
 
-/** Sant mellan 08 och 20 svensk tid. */
-export function inomSkickfonstret(nu: Date): boolean {
-  const timme = Number(nu.toLocaleString("sv-SE", { timeZone: "Europe/Stockholm", hour: "2-digit", hour12: false }));
-  return timme >= 8 && timme < 20;
+/** Klockslaget brevet går, "HH:MM" i svensk tid. STATISTIK_BREV_TID, förval 18:00; ogiltigt → 18:00. */
+export function brevTid(): string {
+  const t = (process.env.STATISTIK_BREV_TID ?? "18:00").trim();
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(t) ? t : "18:00";
+}
+
+/** Så länge efter klockslaget brevet får gå: en omstart eller ett kundbrevstak ska inte tappa dagen. */
+const FONSTER_MIN = 120;
+
+function stockholmsMinut(nu: Date): number {
+  const [h, m] = nu
+    .toLocaleTimeString("sv-SE", { timeZone: "Europe/Stockholm", hour: "2-digit", minute: "2-digit", hour12: false })
+    .split(":")
+    .map(Number);
+  return h * 60 + m;
+}
+
+/** Sant från brevets klockslag och två timmar framåt, svensk tid. Ren mot process.env. */
+export function inomSkickfonstret(nu: Date, tid = brevTid()): boolean {
+  const [h, m] = tid.split(":").map(Number);
+  const fran = h * 60 + m;
+  const nuMin = stockholmsMinut(nu);
+  return nuMin >= fran && nuMin < Math.min(fran + FONSTER_MIN, 24 * 60);
+}
+
+/** Första dagen brev får gå (STATISTIK_BREV_FORST, ÅÅÅÅ-MM-DD), eller null. */
+export function forstaDag(): string | null {
+  const d = (process.env.STATISTIK_BREV_FORST ?? "").trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null;
+}
+
+/** Sant när dagens datum i Stockholm har nått STATISTIK_BREV_FORST (eller den inte är satt). Ren. */
+export function harStartat(nu: Date, forst = forstaDag()): boolean {
+  return !forst || nu.toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" }) >= forst;
 }
 
 // ---------------------------------------------------------------------------
@@ -525,7 +560,8 @@ export function skickaStatistikBrev(
     const nu = opt.nu ?? new Date();
     const dagar = opt.tvinga ? 1 : brevDagar();
     if (dagar === 0) return { skickade: 0, fel: 0, hoppade: 0, detalj: "Avstängt (STATISTIK_BREV_DAGAR=0)." };
-    if (!opt.tvinga && !inomSkickfonstret(nu)) return { skickade: 0, fel: 0, hoppade: 0, detalj: "Utanför 08–20, väntar." };
+    if (!opt.tvinga && !harStartat(nu)) return { skickade: 0, fel: 0, hoppade: 0, detalj: `Startar ${forstaDag()} kl. ${brevTid()}, väntar.` };
+    if (!opt.tvinga && !inomSkickfonstret(nu)) return { skickade: 0, fel: 0, hoppade: 0, detalj: `Går kl. ${brevTid()} svensk tid, väntar.` };
 
     let salda: Set<string>;
     try {
@@ -603,4 +639,34 @@ export function skickaStatistikBrev(
     pagar = null;
   });
   return pagar;
+}
+
+// ---------------------------------------------------------------------------
+// Schemat
+// ---------------------------------------------------------------------------
+
+/**
+ * Startar brevets klocka i serverprocessen. Tittar var tionde minut; `skickaStatistikBrev` avgör
+ * resten (klockslag, startdag, takt per adress, avregistrering, kundbrevstak). Av när
+ * STATISTIK_BREV_DAGAR är 0.
+ */
+export function startStatistikBrev(): void {
+  if (brevDagar() === 0) {
+    console.info("[statistikbrev] avstängt (STATISTIK_BREV_DAGAR=0)");
+    return;
+  }
+  const titta = async () => {
+    const nu = new Date();
+    if (!harStartat(nu) || !inomSkickfonstret(nu)) return;
+    try {
+      const b = await skickaStatistikBrev({ nu });
+      if (b.skickade || b.fel || b.vantar || /gick inte att läsa/.test(b.detalj)) console.info(`[statistikbrev] ${b.detalj}`);
+    } catch (err) {
+      console.warn(`[statistikbrev] föll: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+  setTimeout(() => void titta(), 60_000).unref();
+  setInterval(() => void titta(), 10 * 60_000).unref();
+  const forst = forstaDag();
+  console.info(`[statistikbrev] var ${brevDagar()}:e dag kl. ${brevTid()} svensk tid${forst ? `, första dagen ${forst}` : ""}`);
 }

@@ -5,7 +5,7 @@
  *   npm run statistik:brev -- --prov=du@example.se
  *                                          skickar ETT riktigt brev, byggt av en riktig säljares
  *                                          möbler, till adressen. Ingen kund får något, inget bokförs.
- *   npm run statistik:brev -- --skicka     skickar till dem som är skyldiga ett brev (takt + 08–20)
+ *   npm run statistik:brev -- --skicka     skickar till dem som är skyldiga ett brev (takt + klockslag + startdag)
  *   npm run statistik:brev -- --skicka --tvinga
  *                                          skickar till alla nu, oavsett takt och klockslag
  *
