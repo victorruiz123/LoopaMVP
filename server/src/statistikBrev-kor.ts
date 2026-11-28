@@ -9,6 +9,9 @@
  *   npm run statistik:brev -- --skicka --tvinga
  *                                          skickar till alla nu, oavsett takt och klockslag
  *
+ * På servern, som bara har server/node_modules: cd /opt/loopa/server && npm run statistik:brev
+ * (samma flaggor efter --).
+ *
  * Breven byggs ur senaste statistiksvepet; kör `npm run statistik:svep` först för färska siffror.
  * Vart de går styrs av EMAIL_PROVIDER (file = /outbox, smtp/gmail = på riktigt). Se statistikBrev.ts.
  */
