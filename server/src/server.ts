@@ -19,7 +19,7 @@ import { runConditionGrading } from "./pipeline/run.js";
 import { gradeCondition } from "./pipeline/grade.js";
 import { adjudicateDispute } from "./pipeline/dispute.js";
 import { checkApiKey } from "./apiAuth.js";
-import { adminEmails, kontoDetalj, listAccounts } from "./admin.js";
+import { adminEmails, isInternEmail, kontoDetalj, listAccounts } from "./admin.js";
 import { guestFromRequest, identityFromRequest, issueGuestToken, issueMediaCookie, mediaSecretIsEphemeral, type Identity } from "./identity.js";
 import { AuthUnavailableError } from "./supabaseAuth.js";
 import { estimatePrice, repriceResult, synkaStolpris } from "./pricing.js";
@@ -243,7 +243,9 @@ function handleCreateSession(req: IncomingMessage, res: ServerResponse, identity
 
   // Klienten får veta om den ska rita adminingången här, i anropet den ändå gör vid varje inloggning.
   // Rollen avgörs på servern; svaret är bara en upplysning om vad den kom fram till.
-  sendJson(res, 200, { ok: true, isAdmin: identity.isAdmin });
+  // `isIntern` säger åt webbläsaren att sluta mäta sig själv: ett internt konto (admin eller
+  // INTERN_EMAILS) är vi, inte efterfrågan. Se data/intern.ts och web/src/lib/intern.ts.
+  sendJson(res, 200, { ok: true, isAdmin: identity.isAdmin, isIntern: isInternEmail(identity.email) });
 }
 
 async function handleCreateJob(req: IncomingMessage, res: ServerResponse, identity: Identity) {
@@ -2952,11 +2954,12 @@ const server = http.createServer(async (req, res) => {
           const { resor } = await import("./data/resor.js");
           const { allaSessioner } = await import("./data/flode.js");
           const dagar = Math.min(365, Math.max(1, Number(url.searchParams.get("dagar")) || 30));
+          const { renaBesok, renaSessioner } = await import("./data/intern.js");
           const [sessioner, konton] = await Promise.all([
-            allaSessioner(),
+            renaSessioner(),
             listAccounts(bearerToken(req)).then((r) => r.users).catch(() => []),
           ]);
-          return sendJson(res, 200, resor(sessioner, dagar, new Set(konton.filter((k) => k.isAdmin).map((k) => k.id))));
+          return sendJson(res, 200, resor(sessioner, dagar, new Set(konton.filter((k) => k.isAdmin || k.isIntern).map((k) => k.id))));
         }
         if (segments[2] === "resor" && segments.length === 4 && req.method === "GET") {
           const { resaFor } = await import("./data/resor.js");
@@ -3017,13 +3020,14 @@ const server = http.createServer(async (req, res) => {
           const { store: butikStore } = await import("./butik/store.js");
           const { allOrders } = await import("./butik/orders.js");
           const dagar = Math.min(365, Math.max(1, Number(url.searchParams.get("dagar")) || 30));
+          const { renaBesok, renaSessioner } = await import("./data/intern.js");
           const [konton, jobb, lager, ordrar, besok, floden, inbjudningar] = await Promise.all([
             listAccounts(bearerToken(req)).then((r) => r.users).catch(() => []),
             listJobs(),
             butikStore().all().catch(() => []),
             allOrders().catch(() => []),
-            allaBesok(),
-            allaSessioner(),
+            renaBesok(),
+            renaSessioner(),
             referralStore().handelser().catch(() => []),
           ]);
           return sendJson(
@@ -3062,12 +3066,13 @@ const server = http.createServer(async (req, res) => {
           const kanal = url.searchParams.get("kanal")?.trim().slice(0, 40) || null;
           const enhet = url.searchParams.get("enhet");
           const { allaKampanjer } = await import("./data/kampanjer.js");
+          const { renaBesok, renaSessioner } = await import("./data/intern.js");
           const [konton, jobb, lager, besok, floden, kampanjer] = await Promise.all([
             listAccounts(bearerToken(req)).then((r) => r.users).catch(() => []),
             listJobs(),
             butikStore().all().catch(() => []),
-            allaBesok(),
-            allaSessioner(),
+            renaBesok(),
+            renaSessioner(),
             allaKampanjer(),
           ]);
           const postPerJobb = new Map(lager.filter((r) => r.jobId).map((r) => [r.jobId!, r]));
@@ -3077,7 +3082,7 @@ const server = http.createServer(async (req, res) => {
             helaResan({
               besok,
               floden,
-              admins: new Set(konton.filter((k) => k.isAdmin).map((k) => k.id)),
+              admins: new Set(konton.filter((k) => k.isAdmin || k.isIntern).map((k) => k.id)),
               dagar,
               kanal,
               kampanjkoder: kampanjer.map((k) => k.kod),
@@ -3110,12 +3115,13 @@ const server = http.createServer(async (req, res) => {
           const { justNu } = await import("./data/kundresa.js");
           const { allaBesok } = await import("./data/besok.js");
           const { allaSessioner } = await import("./data/flode.js");
+          const { renaBesok, renaSessioner } = await import("./data/intern.js");
           const [besok, floden, konton] = await Promise.all([
-            allaBesok(),
-            allaSessioner(),
+            renaBesok(),
+            renaSessioner(),
             listAccounts(bearerToken(req)).then((r) => r.users).catch(() => []),
           ]);
-          return sendJson(res, 200, justNu(besok, floden, new Set(konton.filter((k) => k.isAdmin).map((k) => k.id))));
+          return sendJson(res, 200, justNu(besok, floden, new Set(konton.filter((k) => k.isAdmin || k.isIntern).map((k) => k.id))));
         }
         if (segments[2] === "kundresa" && segments.length === 4 && req.method === "GET") {
           const { tidslinje } = await import("./data/kundresa.js");
@@ -3130,9 +3136,10 @@ const server = http.createServer(async (req, res) => {
           const { allaBesok, trafik } = await import("./data/besok.js");
           const { allaSessioner } = await import("./data/flode.js");
           const dagar = Math.min(365, Math.max(1, Number(url.searchParams.get("dagar")) || 30));
+          const { renaBesok, renaSessioner } = await import("./data/intern.js");
           const [besok, floden, konton] = await Promise.all([
-            allaBesok(),
-            allaSessioner(),
+            renaBesok(),
+            renaSessioner(),
             listAccounts(bearerToken(req)).then((r) => r.users).catch(() => []),
           ]);
           return sendJson(res, 200, trafik(besok, floden, konton, dagar));

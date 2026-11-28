@@ -645,13 +645,13 @@ export async function listJobs(): Promise<JobSummary[]> {
  *
  * Körs en gång per inloggning; kakan lever ett dygn.
  */
-export async function ensureMediaSession(): Promise<{ isAdmin: boolean }> {
+export async function ensureMediaSession(): Promise<{ isAdmin: boolean; isIntern: boolean }> {
   const res = await authFetch("/api/session", { method: "POST" });
   if (!res.ok) throw new Error(`Kunde inte upprätta bildsession: ${res.status}`);
   // Svaret säger också om kontot är admin. Rollen avgörs på servern — det här är bara beskedet om
   // huruvida adminingången ska ritas, och den som fejkar flaggan i klienten får 404 på varje väg.
-  const body = (await res.json().catch(() => ({}))) as { isAdmin?: boolean };
-  return { isAdmin: !!body.isAdmin };
+  const body = (await res.json().catch(() => ({}))) as { isAdmin?: boolean; isIntern?: boolean };
+  return { isAdmin: !!body.isAdmin, isIntern: !!body.isIntern || !!body.isAdmin };
 }
 
 /** Alla konton, för adminpanelen. Svarar 404 för alla andra än adresserna i serverns admin.ts. */

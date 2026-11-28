@@ -31,6 +31,25 @@ export function isAdminEmail(email: string | null | undefined): boolean {
 }
 
 /**
+ * Våra egna konton, som inte ska räknas i mätningen: adminerna plus INTERN_EMAILS.
+ *
+ * INTERN_EMAILS GER INGA RÄTTIGHETER. Ett internt konto är vanligt i allt utom statistiken —
+ * det är därför det är en egen lista och inte fler adminer. Se data/intern.ts.
+ */
+export function internEmails(): string[] {
+  const extra = (process.env.INTERN_EMAILS ?? "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  return [...adminEmails(), ...extra];
+}
+
+export function isInternEmail(email: string | null | undefined): boolean {
+  const normalized = email?.trim().toLowerCase();
+  return !!normalized && internEmails().includes(normalized);
+}
+
+/**
  * Ett konto som det står i adminpanelen: vem det är, och vad de har lagt upp.
  *
  * Siffrorna räknas ur jobben på disk och inte ur något register — jobben ÄR registret, precis som för
@@ -42,6 +61,8 @@ export interface AdminAccount {
   name: string | null;
   avatarUrl: string | null;
   isAdmin: boolean;
+  /** Vårt eget konto (admin eller INTERN_EMAILS): räknas inte i mätningen. Se data/intern.ts. */
+  isIntern: boolean;
   /** Allt säljaren startat, inklusive det som föll. */
   jobCount: number;
   /** Så många av dem som blev annonser. Det är dem panelen kan öppna. */
@@ -292,6 +313,7 @@ function blank(row: DirectoryRow): AdminAccount {
     name: row.name,
     avatarUrl: row.avatarUrl,
     isAdmin: isAdminEmail(row.email),
+    isIntern: isInternEmail(row.email),
     jobCount: 0,
     cardCount: 0,
     totalValue: 0,

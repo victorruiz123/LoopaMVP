@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { butikHref, navigate } from "../router";
+import { arIntern } from "../../lib/intern";
 
 /**
  * De små delarna butiken upprepar: förtroenderaden, säljuppmaningen, tomma lägen och notiser.
@@ -177,6 +178,8 @@ export function track(event: string, props: Record<string, unknown> = {}): void 
   const w = window as unknown as { dataLayer?: unknown[] };
   (w.dataLayer ??= []).push(payload);
   if (import.meta.env.DEV) console.debug("[analytics]", payload);
+  // Vår egen webbläsare räknas inte i annonsernas siffror. Se lib/intern.ts.
+  if (arIntern()) return;
   try {
     const kropp = JSON.stringify({ event, props });
     if (navigator.sendBeacon) {

@@ -46,6 +46,7 @@ import type { AdminFlik } from "./screens/AdminScreen";
 import * as flode from "./lib/flode";
 import Mikro from "./components/Mikro";
 import * as besok from "./lib/besok";
+import { markeraIntern } from "./lib/intern";
 import { getViewMode } from "./lib/viewMode";
 
 type Screen =
@@ -268,7 +269,12 @@ function useMediaSession(userId: string | undefined): boolean {
   // på nytt åt kontot när säljaren loggat in.
   useEffect(() => {
     void ensureMediaSession()
-      .then((session) => setIsAdmin(session.isAdmin))
+      .then((session) => {
+        setIsAdmin(session.isAdmin);
+        // Ett internt konto märker webbläsaren som vår, så att den inte mäts ens utloggad. Se
+        // lib/intern.ts. Flaggan tas aldrig bort här: en utloggning gör inte enheten till en kund.
+        if (session.isIntern) markeraIntern(true);
+      })
       .catch((err) => console.warn("[loopa] bildsession:", err));
   }, [userId]);
   return isAdmin;

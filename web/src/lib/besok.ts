@@ -14,11 +14,14 @@
  */
 
 import { sessionId } from "./flode";
+import { arIntern } from "./intern";
 
 let konto: string | null = null;
 let senaste: string | null = null;
 
 function skicka(event: string, props: Record<string, unknown>): void {
+  // Vår egen webbläsare mäts inte. Se lib/intern.ts.
+  if (arIntern()) return;
   try {
     const kropp = JSON.stringify({ sess: sessionId(), uid: konto, event, props });
     if (navigator.sendBeacon) {

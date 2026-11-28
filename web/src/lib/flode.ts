@@ -24,6 +24,8 @@
  * kategorin, så att en fråga som ställdes i ett steg går att räkna utan att texten dubbellagras.
  */
 
+import { arIntern } from "./intern";
+
 const NYCKEL = "loopa.flode.sess";
 
 function slumpId(): string {
@@ -93,6 +95,8 @@ export function sessionId(): string {
 }
 
 function skicka(event: string, props: Record<string, unknown>): void {
+  // Vår egen webbläsare mäts inte. Se lib/intern.ts.
+  if (arIntern()) return;
   try {
     const kropp = JSON.stringify({ sess: sess(), jobId: jobbet, uid: saljaren, event, props });
     if (navigator.sendBeacon) {

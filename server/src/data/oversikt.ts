@@ -177,8 +177,9 @@ export function oversikt(inn: OversiktIn): Oversikt {
   const iPerioden = (at: string | null | undefined) => !!at && at >= fran;
   const iForra = (at: string | null | undefined) => !!at && at >= forraFran && at < fran;
 
-  const admins = new Set(inn.konton.filter((k) => k.isAdmin).map((k) => k.id));
-  const konton = inn.konton.filter((k) => !k.isAdmin);
+  // Interna konton (data/intern.ts) räknas bort på samma sätt som adminerna.
+  const admins = new Set(inn.konton.filter((k) => k.isAdmin || k.isIntern).map((k) => k.id));
+  const konton = inn.konton.filter((k) => !(k.isAdmin || k.isIntern));
   const jobb = inn.jobb.filter((j) => !(j.ownerId && admins.has(j.ownerId)));
   const besok = inn.besok.filter((b) => !(b.uid && admins.has(b.uid)));
   const floden = inn.floden.filter((f) => !(f.uid && admins.has(f.uid)));

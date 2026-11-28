@@ -6,6 +6,7 @@ import { initViewMode } from "./lib/viewMode";
 import { fangaInbjudan } from "./lib/referral";
 import { fangaAffiliate } from "./lib/affiliate";
 import { fangaKalla } from "./lib/besok";
+import { fangaInternFlagga } from "./lib/intern";
 import { fangaPartner } from "./lib/partner";
 import { LanguageProvider } from "./lib/i18n";
 import "./styles.css";
@@ -15,6 +16,8 @@ import "./styles.css";
 initViewMode();
 // Besökets källa — referrer, UTM, inbjudan — FÖRST, innan koderna nedan städas ur adressfältet.
 // Se lib/besok.ts.
+// Före källan: en enhet som just märkts som vår ska inte skicka sin första landning.
+fangaInternFlagga();
 fangaKalla();
 // Inbjudningskoden ur ?ref=, sparad i 30 dagar. Före render, så att ingen vy hinner läsa adressen med
 // koden kvar i. Se lib/referral.ts.

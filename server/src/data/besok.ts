@@ -476,6 +476,8 @@ export interface KontoIn {
   signedUpAt: string | null;
   signupApproximate: boolean;
   isAdmin: boolean;
+  /** Vårt eget konto, utöver adminerna. Räknas bort precis som de. Se data/intern.ts. */
+  isIntern?: boolean;
 }
 
 export interface KanalRad {
@@ -591,7 +593,7 @@ export function trafik(
   nu = new Date(),
 ): TrafikSvar {
   const fran = new Date(nu.getTime() - dagar * 24 * 60 * 60 * 1000).toISOString();
-  const admins = new Set(konton.filter((k) => k.isAdmin).map((k) => k.id));
+  const admins = new Set(konton.filter((k) => k.isAdmin || k.isIntern).map((k) => k.id));
   const flodePerSess = new Map(flodenAlla.map((f) => [f.sess, f]));
   const intygadeUid = new Set(flodenAlla.filter((f) => f.intygat && f.uid).map((f) => f.uid!));
 
@@ -603,7 +605,7 @@ export function trafik(
   for (const b of [...allaUtomAdmin].reverse()) if (b.uid && !forstaBesok.has(b.uid)) forstaBesok.set(b.uid, b);
 
   const nya = konton
-    .filter((k) => !k.isAdmin && k.signedUpAt && k.signedUpAt >= fran)
+    .filter((k) => !(k.isAdmin || k.isIntern) && k.signedUpAt && k.signedUpAt >= fran)
     .sort((a, b) => (a.signedUpAt! < b.signedUpAt! ? 1 : -1));
   const nyaKonton: NyttKonto[] = nya.map((k) => {
     const b = forstaBesok.get(k.id);
