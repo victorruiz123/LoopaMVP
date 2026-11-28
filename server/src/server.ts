@@ -971,6 +971,17 @@ async function handlePublishTradera(jobId: string, req: IncomingMessage, res: Se
       .then((r) => { if (r.utfall === "kredit") console.info(`[referral] ${saljare} lade upp sin första annons — inbjudaren fick en gratisförsäljning.`); })
       .catch((err) => console.warn(`[referral] inbjudan kunde inte belönas för ${jobId}:`, err instanceof Error ? err.message : err));
   }
+  /**
+   * VÅRA EGNA annonser (admin eller INTERN_EMAILS) står inte i godkännandekön: inget brev, ingen
+   * AI-granskning. Panelen visar dem som läget "intern" (adminAnnonser.ts, lageAv) — de kan
+   * godkännas för hand, men ingen ska behöva ta ställning till ett test.
+   */
+  const { epostPerKonto } = await import("./admin.js");
+  const agarEpost = job.ownerEmail ?? (saljare ? ((await epostPerKonto().catch(() => new Map<string, string>())).get(saljare) ?? null) : null);
+  if (isInternEmail(agarEpost)) {
+    console.info(`[tradera] job ${jobId} är vår egen (${agarEpost}) — ställs inte i godkännandekön.`);
+    return sendJson(res, 202, await traderaState(job));
+  }
   console.info(`[tradera] job ${jobId} väntar på godkännande — ${readiness.plan.loopaId} "${readiness.plan.title}"`);
   // Annonsgranskaren läser annonsen medan den står i kön, så att rekommendationen finns när admin
   // öppnar den. Bara en rekommendation — se granskning/agent.ts. Får aldrig fälla säljarens svar.

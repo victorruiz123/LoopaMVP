@@ -1066,6 +1066,8 @@ export type AnnonsLage =
   | "utan-annons"
   | "utkast"
   | "vantar"
+  /** Vår egen annons (admin eller INTERN_EMAILS): tryckt på "Sälj med Loopa" men inte i kön. */
+  | "intern"
   | "live"
   | "reserverad"
   | "sald"

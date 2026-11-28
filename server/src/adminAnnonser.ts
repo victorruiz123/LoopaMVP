@@ -22,7 +22,7 @@
 
 import { getJob, listJobs, listRemovedJobs, ownerIdOf, persist } from "./jobStore.js";
 import { loopaIdFor } from "./loopaId.js";
-import { epostPerKonto } from "./admin.js";
+import { epostPerKonto, isInternEmail } from "./admin.js";
 import { jobToProduct } from "./butik/normalize.js";
 import { shopReadiness } from "./butik/state.js";
 import {
@@ -67,7 +67,7 @@ import type { PublicationStatus as FacebookPublicationStatus } from "./integrati
 import type { Product, ProductEvent, ProductState } from "./butik/types.js";
 
 /** Var i pipelinen jobbet står, i klartext för en människa som läser en lista. */
-export type AnnonsLage = "misslyckad" | "pagaende" | "utan-annons" | "utkast" | "vantar" | "live" | "reserverad" | "sald" | "levererad" | "returnerad" | "borttagen";
+export type AnnonsLage = "misslyckad" | "pagaende" | "utan-annons" | "utkast" | "vantar" | "intern" | "live" | "reserverad" | "sald" | "levererad" | "returnerad" | "borttagen";
 
 export interface AdminAnnonsRad {
   /** Loopa-ID:t. Adressen möbeln har utåt, och nyckeln allt annat slås upp på. */
@@ -242,7 +242,12 @@ function listingOf(job: ConditionJob) {
  * det säger jobbet var i pipelinen det står, och de tre lägena före butiken är just de som annars är
  * osynliga: föll, kör fortfarande, eller blev aldrig en annons.
  */
-export function lageAv(job: ConditionJob, record: ButikRecord | undefined): AnnonsLage {
+/**
+ * `intern`: säljaren är ett av VÅRA konton (admin eller INTERN_EMAILS, se admin.ts). Dess tryck på
+ * "Sälj med Loopa" står då inte i godkännandekön — det är ett test, inte en säljare som väntar på
+ * oss — utan som läget "intern". Det kan fortfarande godkännas för hand om vi vill sälja på riktigt.
+ */
+export function lageAv(job: ConditionJob, record: ButikRecord | undefined, intern = false): AnnonsLage {
   /**
    * Borttagen går FÖRE allt annat, även före butikens tillstånd.
    *
@@ -260,7 +265,7 @@ export function lageAv(job: ConditionJob, record: ButikRecord | undefined): Anno
   }
   // Säljaren har tryckt "Sälj med Loopa" och ingen har svarat än. Går före utkastet: en möbel som
   // redan finns som utkast i lagret men står i kön är i första hand något som väntar på oss.
-  if (job.tradera?.status === "pending") return "vantar";
+  if (job.tradera?.status === "pending") return intern ? "intern" : "vantar";
   if (record) return "utkast";
   if (job.error) return "misslyckad";
   if (!job.result) return "pagaende";
@@ -310,7 +315,7 @@ function radAv(
     ownerId,
     ownerEmail: job.ownerEmail ?? (ownerId ? (epost.get(ownerId) ?? null) : null),
     createdAt: job.createdAt,
-    lage: lageAv(job, record),
+    lage: lageAv(job, record, isInternEmail(job.ownerEmail ?? (ownerId ? epost.get(ownerId) : null))),
     state: record?.state ?? null,
     /**
      * Titeln i tre steg ner: butikens projicerade titel, annonsgeneratorns rubrik, och till sist

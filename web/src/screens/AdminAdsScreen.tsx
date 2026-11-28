@@ -19,6 +19,7 @@ import type { AdminAnnonsRad, AdminAnnonser, AnnonsLage, PartnerSummering } from
  */
 const LAGE_ETIKETT: Record<AnnonsLage, string> = {
   vantar: "Väntar på godkännande",
+  intern: "Vår egen – inte i kön",
   live: "Ligger uppe",
   reserverad: "Reserverad",
   sald: "Såld",

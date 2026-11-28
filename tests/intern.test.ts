@@ -99,3 +99,11 @@ test("trafiken räknar inte ett internt kontos besök", () => {
   const svar = trafik([kund, vi], [], konton, 7, nu);
   assert.equal(svar.summering.besok, 1);
 });
+
+test("vår egen annons i kö står som intern, inte som väntande", async () => {
+  const { lageAv } = await import("../server/src/adminAnnonser.ts");
+  const jobb = { tradera: { status: "pending" } } as never;
+  assert.equal(lageAv(jobb, undefined), "vantar");
+  assert.equal(lageAv(jobb, undefined, true), "intern");
+  assert.equal(lageAv(jobb, { state: "live" } as never, true), "live");
+});
