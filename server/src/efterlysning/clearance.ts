@@ -27,7 +27,7 @@ import { DATA_DIR } from "../jobStore.js";
 import { categoryLabel, categoryNoun } from "../butik/catalog.js";
 import * as store from "./store.js";
 import { nabar } from "./types.js";
-import { deepLink, lastOf, push, sendLetter } from "./notify.js";
+import { bokfor, deepLink, lastOf, sendLetter } from "./notify.js";
 import { emit } from "./analytics.js";
 
 export interface ExpectedItem {
@@ -181,12 +181,7 @@ export async function notifyForClearance(c: Clearance, now = Date.now()): Promis
       `Din efterlysning: ${deepLink(e)}`,
     ].join("\n");
 
-    if (e.userId) {
-      await push({
-        userId: e.userId, efterlysningId: e.id, kind: "match",
-        title, body, href: deepLink(e), productIds: [], source: "loopa_incoming",
-      });
-    }
+    await bokfor(e, { kind: "match", title, body, href: deepLink(e), productIds: [], source: "loopa_incoming" });
     if (e.email) await sendLetter({ to: e.email, subject: title, body, kind: "tomning" });
     // Räknas in i pulsens siffror: en genomgången tömning ÄR arbete gjort åt köparen.
     emit("clearance_notice_sent", { efterlysning: e.id, tomning: c.id, kategori: hit.categorySlug });

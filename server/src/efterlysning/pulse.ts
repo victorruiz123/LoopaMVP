@@ -19,7 +19,7 @@
 
 import { sweep } from "./sweep.js";
 import * as store from "./store.js";
-import { deepLink, lastOf, push, sendLetter } from "./notify.js";
+import { bokfor, deepLink, lastOf, push, sendLetter } from "./notify.js";
 import type { Efterlysning } from "./types.js";
 import { nabar } from "./types.js";
 import { emit } from "./analytics.js";
@@ -86,12 +86,7 @@ export async function runPulse(now = Date.now()): Promise<PulseResult> {
     ].join("\n");
 
     // Inkorgen är personlig; en e-postefterlysning får bara brevet. Se notifyMatches.
-    if (e.userId) {
-      await push({
-        userId: e.userId, efterlysningId: e.id, kind: "puls",
-        title, body, href: deepLink(e), productIds: [], source: null,
-      });
-    }
+    await bokfor(e, { kind: "puls", title, body, href: deepLink(e), productIds: [], source: null });
     pulseMarkers.set(e.id, e.scannedCount);
     emit("pulse_sent", { efterlysning: e.id, lasta: lasta, tomningar: e.scannedClearances });
     if (e.email) await sendLetter({ to: e.email, subject: title, body, kind: "puls" });
@@ -197,12 +192,7 @@ export async function runRenewalReminders(now = Date.now()): Promise<PulseResult
       `Förny med ett klick: ${deepLink(e)}`,
     ].join("\n");
 
-    if (e.userId) {
-      await push({
-        userId: e.userId, efterlysningId: e.id, kind: "fornyelse",
-        title, body, href: deepLink(e), productIds: [], source: null,
-      });
-    }
+    await bokfor(e, { kind: "fornyelse", title, body, href: deepLink(e), productIds: [], source: null });
     if (e.email) await sendLetter({ to: e.email, subject: title, body, kind: "fornyelse" });
     sent += 1;
   }

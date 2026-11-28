@@ -203,3 +203,10 @@ test("summan över annonserna", () => {
   const b = { visningar: 12, bevakare: 2, bud: 3 } as never;
   assert.deepEqual(summaTradera([a, b]), { visningar: 119, bevakare: 3, bud: 3 });
 });
+
+test("Blockets sida för en annons som inte finns känns igen — det är inte ett tolkningsfel", async () => {
+  const { arSaknadAnnons } = await import("../server/src/integrations/blocket/statistik.js");
+  // Ordagrant ur innerText för nekade 28386655, 2026-11-23.
+  assert.equal(arSaknadAnnons("Det gick inte att hitta annonsen.\nMina annonser"), true);
+  assert.equal(arSaknadAnnons(SIDTEXT), false);
+});

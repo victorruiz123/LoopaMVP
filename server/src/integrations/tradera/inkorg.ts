@@ -19,8 +19,9 @@
  */
 
 import { existsSync } from "node:fs";
+import { chmod, rename, rm } from "node:fs/promises";
 import path from "node:path";
-import type { Page } from "playwright";
+import type { BrowserContext, Page } from "playwright";
 
 const BAS = "https://www.tradera.com";
 const TRAD = 'a[href*="/messaging/threads/"]';
@@ -30,6 +31,32 @@ export function traderaSessionFile(): string {
   const raw = process.env.TRADERA_SESSION?.trim();
   if (raw) return path.isAbsolute(raw) ? raw : path.resolve(process.cwd(), raw);
   return new URL("../../../tradera-session.json", import.meta.url).pathname;
+}
+
+/**
+ * Sparar tillbaka sessionen efter en lyckad körning.
+ *
+ * VARFÖR. Tradera förnyar inloggningen medan sidan används och byter då ut sina kakor. Robotarna läste
+ * förut sessionsfilen men skrev aldrig tillbaka den förnyade, så filen blev kvar som den var vid
+ * inloggningen — tills Tradera inte längre godtog den. 2026-11-23 dog en session från 2026-10-22 så,
+ * mitt på dagen, och statistiken och inkorgen slutade läsas. Blocket-roboten har alltid sparat
+ * tillbaka (blocket/browser.ts `saveSessionIfReal`), och dess session har hållit.
+ *
+ * Bara efter en körning som VISAT sig vara inloggad, så en utloggad sida aldrig skriver över en
+ * fungerande fil. Skrivs till en temporär fil och byts sedan in, så två robotar som sparar samtidigt
+ * aldrig lämnar en halv fil efter sig.
+ */
+export async function sparaTraderaSession(context: BrowserContext): Promise<void> {
+  const fil = traderaSessionFile();
+  const tmp = `${fil}.${process.pid}.tmp`;
+  try {
+    await context.storageState({ path: tmp });
+    await rename(tmp, fil);
+    await chmod(fil, 0o600).catch(() => undefined);
+  } catch (err) {
+    await rm(tmp, { force: true }).catch(() => undefined);
+    console.warn(`[tradera] sessionen gick inte att spara tillbaka: ${err instanceof Error ? err.message : String(err)}`);
+  }
 }
 
 export function traderaInkorgKonfigurerad(): boolean {
@@ -71,7 +98,9 @@ export async function lasTraderaInkorg(): Promise<string[]> {
     });
     const page = await context.newPage();
     await page.goto(`${BAS}/messaging`, { waitUntil: "domcontentloaded", timeout: 30_000 });
-    return await tradlankar(page);
+    const lankar = await tradlankar(page);
+    await sparaTraderaSession(context);
+    return lankar;
   } finally {
     await browser.close().catch(() => null);
   }

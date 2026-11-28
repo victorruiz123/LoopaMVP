@@ -146,6 +146,28 @@ test("men inte två gånger samma vecka", async () => {
   assert.equal(after, before);
 });
 
+test("en efterlysning med bara e-post får också pulsen en gång i veckan — inte vid varje varv", async () => {
+  // Mätt på servern 2026-11-25: utan konto fanns ingen rad i inkorgen, `lastOf` hittade aldrig förra
+  // pulsen, och samma köpare fick "Vi letar vidare åt dig" fyra gånger om dygnet.
+  resetPulseMarkers();
+  const adress = "bara-epost@example.com";
+  await store.create(spec({ userId: null, email: adress }));
+  const pulsbrev = () => brev().filter((t) => t.includes(`Till: ${adress}`) && t.includes("Sort: puls")).length;
+  await runPulse();
+  assert.equal(pulsbrev(), 1, "första varvet skickar");
+  await runPulse();
+  await runPulse();
+  assert.equal(pulsbrev(), 1, "nästa varv samma vecka skickar inte igen");
+  assert.equal((await notify.inbox("")).length, 0, "brevloggen syns inte i någon inkorg");
+});
+
+test("Tradera-takten gäller även utan konto: högst ett brev per dygn", async () => {
+  const adress = "tradera-epost@example.com";
+  const e = await store.create(spec({ userId: null, email: adress }));
+  await notify.notifyMatches(e, [kandidat("t-a", "tradera")]);
+  assert.equal(await notify.mayNotify((await store.get(e.id))!, "tradera"), false);
+});
+
 test("utan något läst påstår pulsen ingenting om siffror", async () => {
   resetPulseMarkers();
   const e = await store.create(spec({ userId: "puls2" }));

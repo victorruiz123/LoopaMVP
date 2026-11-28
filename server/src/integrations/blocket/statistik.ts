@@ -133,14 +133,40 @@ export function tolkaStatistiksida(text: string, props: string[]): BlocketAnnons
   };
 }
 
-/** Läser statistiksidan för en annons. Kastar när sessionen gått ut; null när sidan inte gick att tolka. */
+/**
+ * Annonsen finns inte på kontot: Blocket svarar "Det gick inte att hitta annonsen".
+ *
+ * Det är INTE ett tolkningsfel. Så ser en annons ut som Blocket nekat, som löpt ut eller tagits bort —
+ * 2026-11-23 var det fem nekade och en utlöpt av sju, och svepet rapporterade alla sex som "gick inte
+ * att tolka" i en månad. Anroparen ska sluta visa annonsen, inte behålla dess gamla siffror.
+ */
+export class BlocketAnnonsSaknas extends Error {
+  constructor(readonly adId: string) {
+    super(`Blocket-annonsen ${adId} finns inte på kontot (nekad, utlöpt eller borttagen).`);
+  }
+}
+
+/** Sant när sidan är Blockets svar för en annons som inte finns. Ren. */
+export function arSaknadAnnons(text: string): boolean {
+  return /Det gick inte att hitta annonsen/i.test(text);
+}
+
+/**
+ * Läser statistiksidan för en annons. Kastar när sessionen gått ut, och `BlocketAnnonsSaknas` när
+ * annonsen inte finns på kontot; null när sidan inte gick att tolka.
+ */
 export async function lasBlocketStatistik(page: Page, id: string): Promise<BlocketAnnonsStatistik | null> {
   await goAndSettle(page, `${blocketBaseUrl()}/recommerce/statistics/${id}`);
   await dismissCookieBanner(page);
   await dismissModal(page);
   if (isLoggedOut(page.url())) throw new Error("Blocket-sessionen har gått ut.");
-  await page.getByText(/Totalt antal klick/i).first().waitFor({ timeout: 15_000 }).catch(() => null);
+  await page
+    .getByText(/Totalt antal klick|Det gick inte att hitta annonsen/i)
+    .first()
+    .waitFor({ timeout: 15_000 })
+    .catch(() => null);
   const text = await page.locator("body").innerText({ timeout: 5000 }).catch(() => "");
+  if (arSaknadAnnons(text)) throw new BlocketAnnonsSaknas(id);
   const props = await page.$$eval("[data-props]", (els) => els.map((e) => e.getAttribute("data-props") ?? "")).catch(() => [] as string[]);
   return tolkaStatistiksida(text, props);
 }

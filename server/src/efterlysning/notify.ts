@@ -75,6 +75,50 @@ async function flush(): Promise<void> {
   await writeFile(FILE(), JSON.stringify(await load(), null, 2), "utf-8");
 }
 
+/**
+ * BREVLOGGEN: de brev som gick till en efterlysning UTAN konto.
+ *
+ * Takten (veckans puls, ett Tradera-brev per dygn, en förnyelse, en tömning) slås upp i `lastOf`, och
+ * den läste bara inkorgen. En efterlysning som bara har en e-postadress får ingen rad i inkorgen (se
+ * `notifyMatches`) — så för reglerna hade den aldrig fått något brev, och pulsen gick därför vid
+ * VARJE livscykelvarv: fyra gånger om dygnet i stället för en gång i veckan. Mätt 2026-11-25 på
+ * servern, där breven bara låg kvar i /outbox för att ingen leverantör var påkopplad.
+ *
+ * Raderna har samma form som en notis men en tom `userId` och ligger i en EGEN fil, så de aldrig kan
+ * dyka upp i någons inkorg.
+ */
+const LOGG = () => path.join(DIR(), "brevlogg.json");
+let loggCache: Notice[] | null = null;
+
+async function loadLogg(): Promise<Notice[]> {
+  if (loggCache) return loggCache;
+  try {
+    loggCache = JSON.parse(await readFile(LOGG(), "utf-8")) as Notice[];
+  } catch {
+    loggCache = [];
+  }
+  return loggCache;
+}
+
+export async function noteraBrev(n: Omit<Notice, "id" | "createdAt" | "readAt" | "userId">): Promise<void> {
+  return serialize(async () => {
+    const list = await loadLogg();
+    list.push({ ...n, userId: "", id: randomUUID(), createdAt: new Date().toISOString(), readAt: null });
+    await mkdir(DIR(), { recursive: true });
+    await writeFile(LOGG(), JSON.stringify(list, null, 2), "utf-8");
+  });
+}
+
+/**
+ * Inkorgen för den med konto, brevloggen för den som bara lämnat en adress. Ett av dem, aldrig båda:
+ * då räknar `lastOf` rätt för alla efterlysningar som går att nå.
+ */
+export async function bokfor(e: Efterlysning, n: Omit<Notice, "id" | "createdAt" | "readAt" | "userId" | "efterlysningId">): Promise<Notice | null> {
+  if (e.userId) return push({ ...n, userId: e.userId, efterlysningId: e.id });
+  if (e.email) await noteraBrev({ ...n, efterlysningId: e.id });
+  return null;
+}
+
 export async function push(n: Omit<Notice, "id" | "createdAt" | "readAt">): Promise<Notice> {
   return serialize(async () => {
     const list = await load();
@@ -106,7 +150,7 @@ export async function markRead(userId: string, ids: string[]): Promise<void> {
 
 /** Senaste notisen av en viss sort för en efterlysning. Bär takten i regel 2. */
 export async function lastOf(efterlysningId: string, kind: NoticeKind, source?: MatchSource): Promise<Notice | null> {
-  const list = await load();
+  const list = [...(await load()), ...(await loadLogg())];
   const hits = list
     .filter((n) => n.efterlysningId === efterlysningId && n.kind === kind && (!source || n.source === source))
     .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
@@ -127,7 +171,7 @@ export async function glomKonto(userId: string): Promise<number> {
   });
 }
 
-export function reset(): void { cache = null; }
+export function reset(): void { cache = null; loggCache = null; }
 
 // ---------------------------------------------------------------------------
 // Reglerna
@@ -216,16 +260,14 @@ export async function notifyMatches(e: Efterlysning, hits: Candidate[]): Promise
    * inkorgen — vilket är den kanal personen valde när de skrev sin adress i stället för att skapa
    * ett konto. Att lägga notisen på en tom sträng hade gjort den synlig för fel personer.
    */
-  const notice = e.userId ? await push({
-    userId: e.userId,
-    efterlysningId: e.id,
+  const notice = await bokfor(e, {
     kind: "match",
     title,
     body,
     href: deepLink(e),
     productIds: fresh.map((h) => h.product.id),
     source: fresh[0].source,
-  }) : null;
+  });
 
   emit("notification_sent", {
     kind: "match", source: fresh[0].source, antal: fresh.length,
@@ -249,7 +291,10 @@ export async function sendLetter(letter: Letter): Promise<boolean> {
     await sender().send(letter);
     return true;
   } catch (err) {
-    console.warn(`[utskick] brevet "${letter.subject}" gick inte iväg:`, err instanceof Error ? err.message : err);
+    // Kundbrevstaket har redan sagt sitt i loggen; det är ett "inte än", inte ett fel.
+    if (!(err instanceof Error && err.name === "KundbrevTaket")) {
+      console.warn(`[utskick] brevet "${letter.subject}" gick inte iväg:`, err instanceof Error ? err.message : err);
+    }
     return false;
   }
 }

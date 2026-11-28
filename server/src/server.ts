@@ -2386,6 +2386,14 @@ const server = http.createServer(async (req, res) => {
        * kassa, bevakningar — ligger kvar innanför grinden och prövar inloggningen för sig.
        */
       if (segments[1] === "butik") {
+        /**
+         * Avregistreringen från statistikbrevet, före grinden: länken i mejlet ska fungera utan
+         * inloggning. Beviset är signaturen i länken — se statistikBrevAvregistrering.ts.
+         */
+        if (segments[2] === "statistikbrev") {
+          const { hanteraAvregistrering } = await import("./statistikBrevAvregistrering.js");
+          if (await hanteraAvregistrering(req, res, url)) return;
+        }
         // Läsande vägar: rutnätet, produktsidan, kategorierna, leveransbeskedet.
         if (await handleButikRequest(segments.slice(2), req, res, url)) return;
         /**

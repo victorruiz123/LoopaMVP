@@ -17,7 +17,7 @@
  * aldrig.
  */
 
-import { traderaSessionFile, traderaInkorgKonfigurerad } from "./inkorg.js";
+import { sparaTraderaSession, traderaSessionFile, traderaInkorgKonfigurerad } from "./inkorg.js";
 
 export interface TraderaWebAnnons {
   itemId: number;
@@ -109,6 +109,7 @@ export async function lasTraderaSaljarAnnonser(): Promise<TraderaWebAnnons[]> {
         if (items.length < PER_SIDA) break;
       }
     }
+    await sparaTraderaSession(context);
     return alla;
   } finally {
     await browser.close().catch(() => null);

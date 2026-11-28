@@ -279,6 +279,8 @@ export async function skickaEttBrev(brev: {
   to: string;
   subject: string;
   text: string;
+  /** Valfri HTML-version; texten följer alltid med. */
+  html?: string;
   /** Vart ett svar går. Utelämnat: till avsändaren, som förut. */
   replyTo?: string;
   headers?: Record<string, string>;

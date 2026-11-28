@@ -33,6 +33,7 @@
     "facebook": "tsx server/src/integrations/facebook/cli.ts",
     "robotar:halsa": "tsx server/src/robotHalsa-kor.ts",
     "statistik:svep": "tsx server/src/kanalStatistik-kor.ts",
+    "statistik:brev": "tsx server/src/statistikBrev-kor.ts",
     "massproductions:kontakt": "tsx server/src/massproductionsKontakt-kor.ts"
   },
   "devDependencies": {

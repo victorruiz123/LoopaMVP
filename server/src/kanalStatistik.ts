@@ -248,11 +248,12 @@ export async function svepBlocket(jobs: ConditionJob[]): Promise<SvepUtfall> {
   const { andraKorningar, arUpptagen, markeraUpptagen } = await import("./integrations/blocket/vakt.js");
   if (arUpptagen()) return { status: "senare", lasta: 0, detalj: "En annan Blocket-körning pågår." };
   const { ensureSession, saveSessionIfReal, startBrowser } = await import("./integrations/blocket/browser.js");
-  const { lasBlocketStatistik, lasDagarKvar } = await import("./integrations/blocket/statistik.js");
+  const { BlocketAnnonsSaknas, lasBlocketStatistik, lasDagarKvar } = await import("./integrations/blocket/statistik.js");
 
   markeraUpptagen(true);
   let session: Awaited<ReturnType<typeof startBrowser>> | null = null;
   let lasta = 0;
+  const saknas: string[] = [];
   const totalt = arbete.reduce((n, a) => n + a.idn.length, 0);
   try {
     session = await startBrowser();
@@ -270,11 +271,20 @@ export async function svepBlocket(jobs: ConditionJob[]): Promise<SvepUtfall> {
       const fore = lasKanalStatistik(job.id);
       const annonser: BlocketAnnonsSiffror[] = [];
       for (const { adId, aktuell, url } of idn) {
+        let borta = false;
         const s = await lasBlocketStatistik(page, adId).catch((err) => {
+          if (err instanceof BlocketAnnonsSaknas) {
+            borta = true;
+            return null;
+          }
           if (/gått ut/i.test(String(err))) throw err;
           return null;
         });
-        if (s) {
+        if (borta) {
+          // Inga gamla siffror för en annons som inte finns: säljaren ska inte se den som utlagd.
+          saknas.push(adId);
+          console.warn(`[kanalstatistik] Blocket ${adId} (${job.id}): finns inte på kontot — nekad, utlöpt eller borttagen`);
+        } else if (s) {
           annonser.push({ ...s, adId, aktuell, url, dagarKvar: dagarKvar.get(adId) ?? null });
           lasta++;
         } else {
@@ -284,12 +294,16 @@ export async function svepBlocket(jobs: ConditionJob[]): Promise<SvepUtfall> {
         }
       }
       if (annonser.length > 0) skriv(job.id, { ...fore, blocket: { at, annonser } });
+      else if (fore.blocket && idn.every((i) => saknas.includes(i.adId))) skriv(job.id, { ...fore, blocket: null });
     }
     // Sessionen skrivs inte tillbaka om en publicering kört igång: den skriver sin egen, och två
     // skrivare på samma sessionsfil kan lämna den äldre kvar.
-    if (avbrutet) return { status: "senare", lasta, detalj: `En publicering startade — ${lasta} av ${totalt} Blocket-annonser hann läsas.` };
+    const bortaText = saknas.length
+      ? ` ${saknas.length} finns inte på Blocket-kontot (nekade, utlöpta eller borttagna) fast Loopa tror att de ligger ute: ${saknas.join(", ")}.`
+      : "";
+    if (avbrutet) return { status: "senare", lasta, detalj: `En publicering startade — ${lasta} av ${totalt} Blocket-annonser hann läsas.${bortaText}` };
     await saveSessionIfReal(session.context).catch(() => false);
-    return { status: "klar", lasta, detalj: `${lasta} av ${totalt} Blocket-annonser lästa.` };
+    return { status: "klar", lasta, detalj: `${lasta} av ${totalt} Blocket-annonser lästa.${bortaText}` };
   } catch (err) {
     return { status: "fel", lasta, detalj: err instanceof Error ? err.message : String(err) };
   } finally {
@@ -386,6 +400,16 @@ export function startKanalStatistik(): void {
       console.info(`[kanalstatistik] Tradera ${r.tradera.status}: ${r.tradera.detalj} · Blocket ${r.blocket.status}: ${r.blocket.detalj}`);
     } catch (err) {
       console.warn(`[kanalstatistik] svepet föll: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    // Statistikbrevet till säljarna, ur siffrorna som just lästes. Av som förval — se statistikBrev.ts.
+    try {
+      const { brevDagar, skickaStatistikBrev } = await import("./statistikBrev.js");
+      if (brevDagar() > 0) {
+        const b = await skickaStatistikBrev();
+        if (b.skickade || b.fel || b.vantar || /gick inte att läsa/.test(b.detalj)) console.info(`[statistikbrev] ${b.detalj}`);
+      }
+    } catch (err) {
+      console.warn(`[statistikbrev] föll: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
   setTimeout(() => void varv(), 10 * 60_000).unref();
