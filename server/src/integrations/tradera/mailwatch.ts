@@ -1,5 +1,5 @@
 /**
- * Tradera-posten: läser Gmail var halvtimme och gör det mejlen säger.
+ * Tradera-posten: läser Gmail var tionde minut och gör det mejlen säger.
  *
  * VARFÖR MEJLEN OCH INTE API:T. Traderas REST v4 säger vad en annons kostar och om den ligger uppe,
  * men det är mejlen som bär händelserna — "din vara är såld", "du har fått en fråga" — och de kommer
@@ -18,8 +18,16 @@
  *      utskicket. Med EMAIL_PROVIDER=smtp eller gmail är det ett riktigt mejl; annars hamnar det i /outbox.
  *
  * MEJLEN RÖRS INTE. Ingen olästmarkering, ingen etikett, ingen flytt: inkorgen är ägarens. Markören
- * är IMAP-UID:t för det senast lästa mejlet, sparad tillsammans med brevlådans UIDVALIDITY — byter
- * Gmail den, börjar vi om från TRADERA_MAIL_SINCE_DAYS dagar tillbaka.
+ * är IMAP-UID:t för det senast lästa mejlet, sparad tillsammans med brevlådan och dess UIDVALIDITY —
+ * byter Gmail den, eller brevlådan, börjar vi om från TRADERA_MAIL_SINCE_DAYS dagar tillbaka.
+ *
+ * ALLA MEJL, INTE INKORGEN. Vi läser Gmails "Alla mail" (\All): ett Betalt-mejl som arkiveras
+ * på telefonen innan nästa hämtning ligger kvar där, men inte i INBOX. Överstyrs med
+ * TRADERA_MAIL_MAILBOX.
+ *
+ * ETT MEJL SOM KRASCHAR STOPPAR INTE KÖN. Kastar hanteringen av ett mejl försöker vi med det igen
+ * vid nästa hämtning (och tar inte mejlen efter det förrän dess), högst FORSOK_PER_MEJL gånger.
+ * Sedan läggs det i posten som misslyckat, adminbrevet går ut, och kön fortsätter.
  *
  * KONTOT: en Gmail-adress och ett APP-LÖSENORD (Google-kontot -> Säkerhet -> Tvåstegsverifiering ->
  * Applösenord). Vanliga lösenordet fungerar inte mot IMAP, och OAuth hade krävt ett Google
@@ -57,8 +65,8 @@ export function traderaMailConfigured(): boolean {
 }
 
 function pollMinutes(): number {
-  const n = Number(process.env.TRADERA_MAIL_POLL_MINUTES ?? 30);
-  return Number.isFinite(n) && n >= 1 ? n : 30;
+  const n = Number(process.env.TRADERA_MAIL_POLL_MINUTES ?? 10);
+  return Number.isFinite(n) && n >= 1 ? n : 10;
 }
 
 function sinceDays(): number {
@@ -100,7 +108,11 @@ export interface TraderaPost extends TraderaMail {
 }
 
 interface Cursor {
+  /** Brevlådan markören gäller. Saknas = INBOX, från tiden före "Alla mail". */
+  mailbox?: string | null;
   uidValidity: string | null;
+  /** Mejl vars hantering kastat, och hur många gånger. Se FORSOK_PER_MEJL. */
+  fel?: Record<string, number>;
   lastUid: number;
   lastPollAt: string | null;
   lastError: string | null;
@@ -473,6 +485,35 @@ export function pollTraderaMail(): Promise<PollResult> {
   return polling;
 }
 
+type ImapOpts = ConstructorParameters<typeof ImapFlow>[0];
+type Agera = (mail: TraderaMail, parsed: ParsedMail, jobs: ConditionJob[]) => ReturnType<typeof actOn>;
+const riktigKlient = (opts: ImapOpts): ImapFlow => new ImapFlow(opts);
+const riktigAgera: Agera = (mail, parsed, jobs) => (mail.kind === "betald" ? actOnBetald(mail, parsed, jobs) : actOn(mail, jobs));
+let skapaKlient = riktigKlient;
+let ageraMejl = riktigAgera;
+
+/** För tester: en låtsad Gmail, och (valfritt) en hantering som kastar. Null återställer. */
+export function __sattImapForTest(klient: ((opts: ImapOpts) => ImapFlow) | null, agera?: Agera | null): void {
+  skapaKlient = klient ?? riktigKlient;
+  ageraMejl = agera ?? riktigAgera;
+}
+
+/** Så många hämtningar i rad får ett mejl krascha innan vi ger upp på det och går vidare. */
+const FORSOK_PER_MEJL = 3;
+
+/** Gmails "Alla mail" ("[Gmail]/All Mail", "[Gmail]/Alla mail" …), hittad på \All. Annars INBOX. */
+async function brevlada(client: ImapFlow): Promise<string> {
+  const valt = process.env.TRADERA_MAIL_MAILBOX?.trim();
+  if (valt) return valt;
+  try {
+    const alla = (await client.list()).find((m) => m.specialUse === "\\All");
+    if (alla) return alla.path;
+  } catch {
+    // listningen är bara en genväg
+  }
+  return "INBOX";
+}
+
 async function runPoll(): Promise<PollResult> {
   const result: PollResult = { fetched: 0, nya: 0, salda: 0, betalda: 0, fragor: 0, error: null };
   if (!traderaMailConfigured()) {
@@ -480,7 +521,7 @@ async function runPoll(): Promise<PollResult> {
     return result;
   }
   const cursor = await loadCursor();
-  const client = new ImapFlow({
+  const client = skapaKlient({
     host: process.env.GMAIL_IMAP_HOST?.trim() || "imap.gmail.com",
     port: 993,
     secure: true,
@@ -490,10 +531,12 @@ async function runPoll(): Promise<PollResult> {
 
   try {
     await client.connect();
-    const lock = await client.getMailboxLock("INBOX");
+    const mailbox = await brevlada(client);
+    const lock = await client.getMailboxLock(mailbox);
     try {
       const validity = client.mailbox ? String(client.mailbox.uidValidity) : "";
-      const fresh = cursor.uidValidity !== validity || cursor.lastUid === 0;
+      // Bytt brevlåda är som bytt UIDVALIDITY: UID:n från en annan brevlåda betyder ingenting här.
+      const fresh = (cursor.mailbox ?? "INBOX") !== mailbox || cursor.uidValidity !== validity || cursor.lastUid === 0;
       const since = new Date(Date.now() - sinceDays() * 86_400_000);
       const query = fresh ? { since, from: "tradera" } : { uid: `${cursor.lastUid + 1}:*`, from: "tradera" };
       const uids = (await client.search(query, { uid: true })) || [];
@@ -510,38 +553,34 @@ async function runPoll(): Promise<PollResult> {
       const known = new Set((await loadPosts()).map((p) => p.messageId));
       const jobs = raws.length ? await listJobs() : [];
       let maxUid = fresh ? 0 : cursor.lastUid;
+      // Räkningen gäller så länge brevlådan är densamma — också när markören står på noll, annars
+      // kunde det allra första mejlet kasta i all evighet.
+      const sammaLada = (cursor.mailbox ?? "INBOX") === mailbox && cursor.uidValidity === validity;
+      const fel: Record<string, number> = sammaLada ? { ...(cursor.fel ?? {}) } : {};
+      let stoppad: string | null = null;
 
       for (const raw of raws.sort((a, b) => a.uid - b.uid)) {
+        const nyckel = `${validity}:${raw.uid}`;
+        try {
+          await hanteraEtt(raw, validity, known, jobs, result);
+          delete fel[nyckel];
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          fel[nyckel] = (fel[nyckel] ?? 0) + 1;
+          console.error(`[tradera-post] mejl uid ${raw.uid} kastade (försök ${fel[nyckel]} av ${FORSOK_PER_MEJL}): ${msg}`);
+          if (fel[nyckel] < FORSOK_PER_MEJL) {
+            // Försök igen nästa gång, och ta inte mejlen efter det förrän dess: ordningen håller.
+            stoppad = `Mejl uid ${raw.uid} gick inte att hantera (försök ${fel[nyckel]}): ${msg}`;
+            break;
+          }
+          delete fel[nyckel];
+          await gavUpp(raw, validity, msg, known);
+        }
         maxUid = Math.max(maxUid, raw.uid);
-        const parsed = await simpleParser(raw.source);
-        const from = parsed.from?.text ?? "";
-        if (!isFromTradera(from)) continue;
-        const messageId = parsed.messageId ?? `uid:${validity}:${raw.uid}`;
-        if (known.has(messageId)) continue;
-
-        const mail = parseTraderaMail({
-          messageId,
-          subject: parsed.subject ?? "",
-          from,
-          text: parsed.text ?? null,
-          html: typeof parsed.html === "string" ? parsed.html : null,
-          date: (parsed.date ?? new Date()).toISOString(),
-        });
-        const acted = mail.kind === "betald" ? await actOnBetald(mail, parsed, jobs) : await actOn(mail, jobs);
-        const post: TraderaPost = { ...acted, id: randomUUID(), seenAt: new Date().toISOString(), handledAt: null };
-        await serialize(async () => {
-          (await loadPosts()).push(post);
-          await flushPosts();
-        });
-        known.add(messageId);
-        result.nya++;
-        if (post.kind === "sald") result.salda++;
-        if (post.kind === "betald") result.betalda++;
-        if (post.kind === "fraga") result.fragor++;
-        if (post.kind !== "ovrigt") await notify(post);
       }
 
-      await saveCursor({ uidValidity: validity, lastUid: maxUid, lastPollAt: new Date().toISOString(), lastError: null });
+      await saveCursor({ mailbox, uidValidity: validity, lastUid: maxUid, fel, lastPollAt: new Date().toISOString(), lastError: stoppad });
+      if (stoppad) result.error = stoppad;
     } finally {
       lock.release();
     }
@@ -557,6 +596,80 @@ async function runPoll(): Promise<PollResult> {
     }
   }
   return result;
+}
+
+/** Ett mejl: tolka, gör det det säger, lägg det i posten, brev till admin. Kastar vid fel. */
+async function hanteraEtt(
+  raw: { uid: number; source: Buffer },
+  validity: string,
+  known: Set<string>,
+  jobs: ConditionJob[],
+  result: PollResult,
+): Promise<void> {
+  const parsed = await simpleParser(raw.source);
+  const from = parsed.from?.text ?? "";
+  if (!isFromTradera(from)) return;
+  const messageId = parsed.messageId ?? `uid:${validity}:${raw.uid}`;
+  if (known.has(messageId)) return;
+
+  const mail = parseTraderaMail({
+    messageId,
+    subject: parsed.subject ?? "",
+    from,
+    text: parsed.text ?? null,
+    html: typeof parsed.html === "string" ? parsed.html : null,
+    date: (parsed.date ?? new Date()).toISOString(),
+  });
+  const acted = await ageraMejl(mail, parsed, jobs);
+  const post: TraderaPost = { ...acted, id: randomUUID(), seenAt: new Date().toISOString(), handledAt: null };
+  await serialize(async () => {
+    (await loadPosts()).push(post);
+    await flushPosts();
+  });
+  known.add(messageId);
+  result.nya++;
+  if (post.kind === "sald") result.salda++;
+  if (post.kind === "betald") result.betalda++;
+  if (post.kind === "fraga") result.fragor++;
+  if (post.kind !== "ovrigt") await notify(post);
+}
+
+/**
+ * Ett mejl som kastat FORSOK_PER_MEJL gånger. Det läggs i posten som misslyckat — så att samma mejl
+ * inte tas igen och panelen visar det — och adminbrevet säger vad som hände.
+ */
+async function gavUpp(raw: { uid: number; source: Buffer }, validity: string, fel: string, known: Set<string>): Promise<void> {
+  let parsed: ParsedMail | null = null;
+  try {
+    parsed = await simpleParser(raw.source);
+  } catch {
+    // mejlet går inte ens att tolka; posten får det vi vet
+  }
+  const messageId = parsed?.messageId ?? `uid:${validity}:${raw.uid}`;
+  if (known.has(messageId)) return;
+  const mail = parseTraderaMail({
+    messageId,
+    subject: parsed?.subject ?? `(mejl uid ${raw.uid})`,
+    from: parsed?.from?.text ?? "",
+    text: parsed?.text ?? null,
+    html: typeof parsed?.html === "string" ? parsed.html : null,
+    date: (parsed?.date ?? new Date()).toISOString(),
+  });
+  const post: TraderaPost = {
+    ...mail,
+    loopaId: null,
+    outcome: mail.kind === "betald" ? "betald-fel" : "noterad",
+    outcomeNote: `Gick inte att hantera efter ${FORSOK_PER_MEJL} försök: ${fel}. Kontrollera köpet för hand.`,
+    id: randomUUID(),
+    seenAt: new Date().toISOString(),
+    handledAt: null,
+  };
+  await serialize(async () => {
+    (await loadPosts()).push(post);
+    await flushPosts();
+  });
+  known.add(messageId);
+  await notify(post);
 }
 
 // ---------------------------------------------------------------------------
