@@ -249,3 +249,16 @@ test("godkännande: GET visar bara sidan, fel signatur avvisas, 'Svara inte' spa
     delete process.env.BLOCKET_SVAR_LANK_BAS;
   }
 });
+
+test("godkännandesidan omdirigeras aldrig till marknadsdomänen", async () => {
+  const { flyttadAdress } = await import("../server/src/butik/seo.ts");
+  const fore = process.env.LOOPA_PUBLIC_URL;
+  process.env.LOOPA_PUBLIC_URL = "https://loopa.nu";
+  try {
+    assert.equal(flyttadAdress("app.loopa.nu", "/blocket-svar/konv_ABCDEFGHIJ", "?t=x"), null);
+    assert.equal(flyttadAdress("app.loopa.nu", "/butik", ""), "https://loopa.nu/butik", "andra sidor flyttas som förut");
+  } finally {
+    if (fore === undefined) delete process.env.LOOPA_PUBLIC_URL;
+    else process.env.LOOPA_PUBLIC_URL = fore;
+  }
+});
