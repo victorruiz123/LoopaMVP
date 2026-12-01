@@ -178,7 +178,7 @@ export function arPlatshallare(to: string): boolean {
  */
 const UNDANTAGNA_SORTER = new Set([
   // teamet
-  "robothalsa", "pris", "granskning", "blocket", "blocket-borttagning", "massproductions-larm",
+  "robothalsa", "pris", "granskning", "blocket", "blocket-borttagning", "blocket-svar", "massproductions-larm",
   // kvitton på kundens egna handlingar
   "kop-bekraftelse", "kop-bokar-frakt", "kop-frakt-bokad", "kop-levererad", "kop-avbrutet",
   "saljare-sald", "saljare-frakt-bokad", "saljare-levererad", "utbetalning",
