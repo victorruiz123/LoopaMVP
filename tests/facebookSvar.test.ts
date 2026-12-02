@@ -18,6 +18,7 @@ import {
   varaAnnonser,
 } from "../server/src/integrations/facebook/svar.ts";
 import { BLOCKET_KANAL, signatur } from "../server/src/integrations/blocket/svarGodkann.ts";
+import { skrivStegvis, type JsonAnrop } from "../server/src/integrations/blocket/svarStegvis.ts";
 import type { ConditionJob } from "../server/src/types.ts";
 import type { GroupPublication, MarketplacePublication } from "../server/src/integrations/facebook/types.ts";
 
@@ -160,4 +161,22 @@ test("leveransavgiften ur annonsen flaggas inte som ett lägre pris — ett rikt
   const f = faktaFor(v.perFacebookId.get("1706921704123978")!, jobb(), null);
   assert.deepEqual(kontrolleraFacebookSvar("Hemleverans i Stockholm kostar 700 kr och läggs till i kassan.", f), []);
   assert.equal(kontrolleraFacebookSvar("Du kan få den för 9000 kr.", f).length, 1);
+});
+
+test("en fråga efter vårt svar besvaras utan att 'finns kvar' upprepas", async () => {
+  const fakta = { rubrik: "Mio Nevada 3-sits soffa", beskrivning: "Skick: Mycket gott skick", annonsprisSek: 3150, golvSek: 1260, hemleverans: false, annonsStatus: null };
+  const anropa = (async (system: string) =>
+    /analyserar/.test(system)
+      ? { typ: "fraga", fragor: [{ fraga: "Vad har den för skick?", citat: "Skick: Mycket gott skick" }] }
+      : { svar: "Den är i mycket gott skick." }) as JsonAnrop;
+  const r = await skrivStegvis(
+    fakta,
+    [
+      { fran: "kopare", text: "Finns den här soffa fortfarande kvar?", sent: "1" },
+      { fran: "vi", text: "Ja, soffan finns fortfarande kvar!", sent: "2" },
+      { fran: "kopare", text: "Vad har den för skick?", sent: "3" },
+    ],
+    anropa,
+  );
+  assert.equal(r.svar, "Hej! Den är i mycket gott skick.");
 });

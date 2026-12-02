@@ -1,8 +1,8 @@
 /**
  * Svar till köpare på Blocket — FÖRSLAGSLÄGET.
  *
- * Roboten läser inkorgen, låter Gemini skriva ett svar på varje obesvarad köparfråga om en Loopa-annons,
- * och MEJLAR förslaget. Inget skickas förrän en människa kör `--skicka <id> --skarpt` (svar-kor.ts).
+ * Roboten läser inkorgen, låter den lokala modellen (Ollama på servern, svarStegvis.ts) skriva ett svar på
+ * varje obesvarad köparfråga om en Loopa-annons, och MEJLAR förslaget. Inget skickas förrän en människa kör `--skicka <id> --skarpt` (svar-kor.ts).
  *
  * UPPMÄTT 2026-12-01, inloggad som säljaren:
  *
@@ -32,7 +32,6 @@ import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { DATA_DIR, listJobs } from "../../jobStore.js";
 import type { ConditionJob } from "../../types.js";
-import { callGeminiStructured, Type } from "../../gemini.js";
 import { adTitle } from "../../adContent.js";
 import { adminEmails } from "../../admin.js";
 import { sender } from "../../notify/outbox.js";
@@ -170,32 +169,6 @@ export interface AiSvar {
   motivering: string;
 }
 
-const SYSTEM = `Du svarar på köpares meddelanden på Blocket åt säljaren av en begagnad möbel.
-Skriv på svenska, kort (1–4 meningar), vänligt och naturligt — som en privatperson på Blocket, inte som ett företag.
-Ingen hälsningsfras med namn, ingen signatur, inga emojis, ingen markdown.
-
-REGLER, utan undantag:
-1. Använd BARA uppgifter som står i annonsen nedan. Står svaret inte där: säg att du kollar upp det och återkommer, och sätt behoverManniska=true.
-2. Gå aldrig med på ett lägre pris än annonspriset och föreslå aldrig ett eget pris. Vid bud eller prutning: tacka, säg att du återkommer om budet, sätt typ="bud" och behoverManniska=true.
-3. Lämna aldrig ut adress, telefonnummer, e-post, betalningsuppgifter eller länkar. Lova inga tider.
-4. Om annonsen har en status (t.ex. Såld): säg vänligt att möbeln tyvärr inte längre är till salu.
-5. Ser meddelandet ut som bedrägeri (betalning via länk, frakt via okänd firma, be om e-post/telefon, kod via SMS): svar="" , typ="bedrageri", behoverManniska=true.
-6. Säg aldrig att du är en AI eller en robot.
-7. Står hemleverans i annonsen och köparen frågar om frakt eller hämtning: beskriv hemleveransen som annonsen gör.
-8. Har köparen bara tackat eller avslutat: svar="" och typ="tack_eller_avslut".
-behoverManniska=true också när du är osäker på något. motivering: en kort mening om varför du svarade så.`;
-
-const SCHEMA = {
-  type: Type.OBJECT,
-  properties: {
-    svar: { type: Type.STRING },
-    typ: { type: Type.STRING, enum: [...SVARSTYPER] },
-    behoverManniska: { type: Type.BOOLEAN },
-    motivering: { type: Type.STRING },
-  },
-  required: ["svar", "typ", "behoverManniska", "motivering"],
-};
-
 export interface TradRad {
   fran: "kopare" | "vi";
   text: string;
@@ -210,23 +183,6 @@ export function tradUrApi(meddelanden: ApiMeddelande[]): TradRad[] {
       sent: m.sent,
     }))
     .filter((r) => r.text);
-}
-
-export function promptFor(fakta: Fakta, trad: TradRad[]): string {
-  const pris = fakta.annonsprisSek === null ? "okänt" : `${fakta.annonsprisSek} kr`;
-  return [
-    "=== ANNONSEN ===",
-    `Rubrik: ${fakta.rubrik}`,
-    `Pris i annonsen: ${pris}`,
-    `Status: ${fakta.annonsStatus ?? "aktiv, till salu"}`,
-    "",
-    fakta.beskrivning,
-    "",
-    "=== KONVERSATIONEN (äldst först) ===",
-    ...trad.slice(-12).map((r) => `${r.fran === "vi" ? "Säljaren" : "Köparen"}: ${r.text}`),
-    "",
-    "Skriv säljarens svar på köparens senaste meddelande.",
-  ].join("\n");
 }
 
 /** Kontroller av AI:ns text, oberoende av vad den själv sa. Varje träff kräver en människa. */
@@ -246,11 +202,6 @@ export function kontrolleraSvar(svar: string, fakta: Fakta): string[] {
     }
   }
   return v;
-}
-
-/** Vem som skriver förslaget: "gemini" (förval) eller "lokal" — en öppen modell i Ollama på servern. */
-export function svarsAi(): "gemini" | "lokal" {
-  return (process.env.BLOCKET_SVAR_AI ?? "gemini").trim().toLowerCase() === "lokal" ? "lokal" : "gemini";
 }
 
 /**
@@ -291,20 +242,13 @@ export async function skrivForslagLokalt(fakta: Fakta, trad: TradRad[], anropa =
   return { svar: r.svar, typ: r.typ, behoverManniska: r.behoverManniska, motivering: r.motivering, modell: `lokal:${anropa.modell}` };
 }
 
-/** `ai` väljer modell; förval BLOCKET_SVAR_AI. Facebook-svaren (facebook/svar.ts) skickar sitt eget val. */
-export async function skrivForslag(fakta: Fakta, trad: TradRad[], ai: "gemini" | "lokal" = svarsAi()): Promise<AiSvar & { modell: string }> {
-  if (ai === "lokal") return skrivForslagLokalt(fakta, trad);
-  const r = await callGeminiStructured<AiSvar>({
-    purpose: "blocket_svar",
-    systemPrompt: SYSTEM,
-    userPrompt: promptFor(fakta, trad),
-    images: [],
-    responseSchema: SCHEMA,
-    resolution: "low",
-    primaryTimeoutMs: 30_000,
-    fallbackTimeoutMs: 30_000,
-  });
-  return { ...r.data, svar: (r.data.svar ?? "").trim(), modell: r.modelUsed };
+/**
+ * Förslagen skrivs ALLTID av den lokala modellen — för Blocket och för Facebook (facebook/svar.ts). Ingen
+ * inställning slår om till Gemini: användaren vill att köparsvaren bara går genom den lokala modellen
+ * (2026-12-02).
+ */
+export function skrivForslag(fakta: Fakta, trad: TradRad[]): Promise<AiSvar & { modell: string }> {
+  return skrivForslagLokalt(fakta, trad);
 }
 
 // ─── Lagringen ───────────────────────────────────────────────────────────────────────────────────

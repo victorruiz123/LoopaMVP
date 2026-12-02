@@ -1,5 +1,6 @@
 /**
- * Svar till köpare, steg för steg — för en liten öppen modell på servern (svar.ts, BLOCKET_SVAR_AI=lokal).
+ * Svar till köpare, steg för steg — för en liten öppen modell på servern. Alla köparsvar (Blocket och
+ * Facebook) skrivs här; svar.ts har ingen annan väg.
  *
  * VARFÖR STEGVIS. Uppmätt 2026-12-01 på samma två köpare som Gemini svarade bra på: de små modellerna
  * som får plats på servern (Qwen3.5 4B, Gemma 3 4B) bröt mot reglerna när de fick skriva fritt. Gemma 3
@@ -141,7 +142,10 @@ export interface StegvisUtfall extends AiSvar {
 export async function skrivStegvis(fakta: Fakta, trad: TradRad[], anropa: JsonAnrop): Promise<StegvisUtfall> {
   const annons = `${fakta.rubrik}\n${fakta.beskrivning}`;
   const pris = fakta.annonsprisSek === null ? null : `${kronor(fakta.annonsprisSek)} kr`;
-  const senaste = trad.filter((r) => r.fran === "kopare").slice(-3).map((r) => r.text).join("\n");
+  // Köparens meddelanden sedan vårt senaste svar — det vi redan svarat på ska inte besvaras igen ("Ja, den
+  // finns kvar!" upprepades när köparen ställde en ny fråga efter vårt svar, uppmätt 2026-12-02).
+  const sedanVart = trad.slice(trad.map((r) => r.fran).lastIndexOf("vi") + 1).filter((r) => r.fran === "kopare");
+  const senaste = (sedanVart.length ? sedanVart : trad.filter((r) => r.fran === "kopare")).slice(-3).map((r) => r.text).join("\n");
   const tidigare = trad.slice(-8, -1).map((r) => `${r.fran === "vi" ? "Säljaren" : "Köparen"}: ${r.text}`).join("\n");
 
   // ── 1. Analys ──

@@ -120,14 +120,26 @@ function forslagSida(f: SvarForslag, t: string): string {
   return `<h1>${esc(f.rubrik)}</h1>
 <div class="sub">${esc(vem)} · ${f.fakta.annonsprisSek ?? "?"} kr i annonsen</div>
 <div class="trad">${trad}</div>${varn}
-<form method="post">
+<form method="post" id="svar">
 <input type="hidden" name="t" value="${esc(t)}">
 <label class="lbl" for="text">Svaret som skickas (går att ändra):</label>
 <textarea id="text" name="text">${esc(f.svar)}</textarea>
 <div class="knappar">
 <button class="ja" name="atgard" value="skicka">Skicka svaret</button>
 <button class="nej" name="atgard" value="avvisa">Svara inte</button>
-</div></form>`;
+</div><p id="vantar" class="sub" hidden>Skickar… det kan ta upp till en minut. Stäng inte sidan.</p></form>
+<script>
+// Ett tryck räcker: att skicka tar en minut (webbläsare, Facebook/Blocket, kontroll), och ett andra tryck
+// avbröt det första och såg ut som ett fel (uppmätt 2026-12-02). Knappens val bärs i ett dolt fält,
+// eftersom en avstängd knapp inte följer med formuläret.
+document.getElementById("svar").addEventListener("submit", function (e) {
+  var val = document.createElement("input");
+  val.type = "hidden"; val.name = "atgard"; val.value = e.submitter ? e.submitter.value : "skicka";
+  this.appendChild(val);
+  this.querySelectorAll("button").forEach(function (b) { b.disabled = true; });
+  if (val.value === "skicka") document.getElementById("vantar").hidden = false;
+});
+</script>`;
 }
 
 async function lasKropp(req: IncomingMessage): Promise<URLSearchParams> {
@@ -138,6 +150,9 @@ async function lasKropp(req: IncomingMessage): Promise<URLSearchParams> {
   }
   return new URLSearchParams(b);
 }
+
+/** Förslag som skickas just nu — ett andra tryck under tiden startar inget nytt försök. */
+const pagaende = new Set<string>();
 
 /** Svarar på /blocket-svar/<id>. Sant när vägen var vår. */
 export function hanteraBlocketSvar(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
@@ -185,16 +200,24 @@ export async function hanteraSvar(kanal: SvarKanal, req: IncomingMessage, res: S
     sida(res, 400, "Fel", "<p>Okänt val.</p>");
     return true;
   }
+  const nyckel = `${kanal.vag}/${id}`;
+  if (pagaende.has(nyckel)) {
+    sida(res, 409, "Skickas", `<h1>${esc(f.rubrik)}</h1><div class="ok">Svaret håller på att skickas. Ladda om sidan om en minut för att se resultatet.</div>`);
+    return true;
+  }
   const text = (kropp!.get("text") ?? f.svar).replace(/\r\n/g, "\n").trim();
   if (!text || text.length > 1500) {
     sida(res, 400, "Fel", '<div class="fel">Svaret är tomt eller för långt (högst 1500 tecken).</div>');
     return true;
   }
+  pagaende.add(nyckel);
   try {
     await kanal.skicka(id, { skarpt: true, text });
     sida(res, 200, "Skickat", `<h1>${esc(f.rubrik)}</h1><div class="ok">✓ Skickat till ${esc(f.kopare.namn ?? "köparen")} och syns i konversationen på ${esc(kanal.namn)}:<br><br>„${esc(text).replace(/\n/g, "<br>")}“</div>`);
   } catch (err) {
-    sida(res, 500, "Inte skickat", `<h1>${esc(f.rubrik)}</h1><div class="fel">Svaret skickades inte: ${esc(err instanceof Error ? err.message : String(err))}</div>`);
+    sida(res, 500, "Inte skickat", `<h1>${esc(f.rubrik)}</h1><div class="fel">Något gick fel: ${esc(err instanceof Error ? err.message : String(err))}</div>`);
+  } finally {
+    pagaende.delete(nyckel);
   }
   return true;
 }

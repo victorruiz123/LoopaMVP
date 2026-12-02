@@ -428,11 +428,6 @@ export interface Korning {
   fel: string[];
 }
 
-/** Vem som skriver förslaget: FACEBOOK_SVAR_AI ("gemini" som förval, eller "lokal"). */
-export function svarsAi(): "gemini" | "lokal" {
-  return (process.env.FACEBOOK_SVAR_AI ?? "gemini").trim().toLowerCase() === "lokal" ? "lokal" : "gemini";
-}
-
 export async function korFacebookSvar(opts: { mejla?: boolean; logg?: (s: string) => void; endast?: string } = {}): Promise<Korning> {
   const logg = opts.logg ?? ((s: string) => console.info(`[facebook-svar] ${s}`));
   if (!facebookConfigured()) throw new Error("Facebook är inte konfigurerat (FACEBOOK_ENABLED).");
@@ -490,7 +485,7 @@ export async function korFacebookSvar(opts: { mejla?: boolean; logg?: (s: string
       const status = trad.ejTillgänglig ? "inte längre tillgänglig på Facebook" : lage && lage !== "live" && lage !== "draft" ? (lage === "reserved" ? "Reserverad" : "Såld") : null;
       const fakta = faktaFor(annons, job, status);
       const tradRader: TradRad[] = meddelanden.map((m) => ({ fran: m.fran, text: m.text, sent: m.sent }));
-      const ai = await skrivForslag(fakta, tradRader, svarsAi());
+      const ai = await skrivForslag(fakta, tradRader);
       if (ai.typ === "tack_eller_avslut" && !ai.svar) continue;
       const varningar = kontrolleraFacebookSvar(ai.svar, fakta);
       const sista = meddelanden.at(-1)!;
@@ -589,7 +584,7 @@ export interface Skickat {
   skarmbild?: string | null;
 }
 
-const jamfor = (s: string) => s.replace(/\s+/g, " ").trim();
+const jamfor = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 
 /**
  * Skickar förslaget (eller `text`) i tråden. Utan `skarpt`: texten fylls i, en skärmbild tas och fältet
@@ -627,15 +622,19 @@ export async function skickaForslag(tradId: string, opts: { skarpt: boolean; tex
       return { skarpt: false, text, skarmbild };
     }
     await page.keyboard.press("Enter");
+    // Syns svaret? Först i chattfönstret i upp till en minut, sedan på trådens helsida. 18 sekunder räckte
+    // inte: svaret gick fram men markerades som inaktuellt (uppmätt 2026-12-02).
     const borjan = jamfor(text).slice(0, 60);
-    for (let i = 0; i < 12; i++) {
+    const syns = (etiketter: string[]) => tradUrEtiketter(etiketter).some((m) => m.fran === "vi" && jamfor(m.text).startsWith(borjan));
+    const klart = async () => {
+      await sparaForslag({ ...f, status: "skickat", skickatAt: new Date().toISOString(), skickadText: text });
+      return { skarpt: true, text };
+    };
+    for (let i = 0; i < 40; i++) {
       await page.waitForTimeout(1500);
-      const efter = tradUrEtiketter(await page.locator(ETIKETT).evaluateAll((e) => e.map((x) => x.getAttribute("aria-label") ?? "")));
-      if (efter.some((m) => m.fran === "vi" && jamfor(m.text).startsWith(borjan))) {
-        await sparaForslag({ ...f, status: "skickat", skickatAt: new Date().toISOString(), skickadText: text });
-        return { skarpt: true, text };
-      }
+      if (syns(await page.locator(ETIKETT).evaluateAll((e) => e.map((x) => x.getAttribute("aria-label") ?? "")))) return klart();
     }
+    if (syns((await oppnaTrad(page, tradId).catch(() => ({ etiketter: [] as string[] }))).etiketter)) return klart();
     // Spärras: ett andra försök kunde ge ett dubbelt meddelande om det första ändå gick fram.
     await sparaForslag({ ...f, status: "inaktuellt" });
     throw new Error("Retur trycktes, men svaret syns inte i tråden — kontrollera i Messenger innan något görs om.");
@@ -672,5 +671,5 @@ export function startFacebookSvar(): void {
   const varv = () => korFacebookSvar().catch((err) => console.warn(`[facebook-svar] körningen föll: ${err instanceof Error ? err.message : String(err)}`));
   setTimeout(() => void varv(), 7 * 60_000).unref();
   setInterval(() => void varv(), minuter * 60_000).unref();
-  console.info(`[facebook-svar] förslagsläge, var ${minuter}:e minut (AI: ${svarsAi()})`);
+  console.info(`[facebook-svar] förslagsläge, var ${minuter}:e minut (lokal modell)`);
 }
