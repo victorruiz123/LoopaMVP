@@ -11,6 +11,10 @@
  * SIGNATUREN är en HMAC av konversationen och köparens senaste meddelande-id med BLOCKET_SVAR_HEMLIGHET.
  * Den som inte har mejlet kan alltså inte skicka, och en länk till ett förslag som blivit inaktuellt
  * (köparen har skrivit något nytt) slutar gälla av sig själv. Utan hemligheten finns inga länkar alls.
+ *
+ * FLER KANALER. Samma sida tjänar Facebook Marketplace (integrations/facebook/svar.ts) under
+ * /facebook-svar/<tråd>. Kanalen bär sin egen väg, sitt eget lager och sin egen sändare, och dess
+ * signatur blandar in kanalens namn — en Blocket-länk kan aldrig gälla för en Facebook-tråd.
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -28,13 +32,43 @@ export function lankBas(): string | null {
   return b ? b.replace(/\/+$/, "") : null;
 }
 
-export function signatur(f: Pick<SvarForslag, "conversationId" | "senasteKopareId">, h = hemlighet()): string | null {
-  if (!h) return null;
-  return createHmac("sha256", h).update(`${f.conversationId}:${f.senasteKopareId}`).digest("base64url");
+/** En kanal som har svarsförslag: var sidan ligger, var förslagen sparas och hur ett svar skickas. */
+export interface SvarKanal {
+  /** "Blocket", "Facebook" — i texterna på sidan. */
+  namn: string;
+  /** Första delen av adressen: "blocket-svar" → /blocket-svar/<id>. */
+  vag: string;
+  /** Blandas in i signaturen. Tom för Blocket, så att redan mejlade Blocket-länkar fortsätter gälla. */
+  salt: string;
+  las(id: string): Promise<SvarForslag | null>;
+  spara(f: SvarForslag): Promise<void>;
+  skicka(id: string, opts: { skarpt: boolean; text: string }): Promise<unknown>;
 }
 
-export function giltig(f: Pick<SvarForslag, "conversationId" | "senasteKopareId">, t: string | null | undefined): boolean {
-  const ratt = signatur(f);
+export const BLOCKET_KANAL: SvarKanal = {
+  namn: "Blocket",
+  vag: "blocket-svar",
+  salt: "",
+  las: (id) => lasForslag(id),
+  spara: (f) => sparaForslag(f),
+  skicka: (id, opts) => skickaForslag(id, opts),
+};
+
+export function signatur(
+  f: Pick<SvarForslag, "conversationId" | "senasteKopareId">,
+  h = hemlighet(),
+  kanal: Pick<SvarKanal, "salt"> = BLOCKET_KANAL,
+): string | null {
+  if (!h) return null;
+  return createHmac("sha256", h).update(`${kanal.salt}${f.conversationId}:${f.senasteKopareId}`).digest("base64url");
+}
+
+export function giltig(
+  f: Pick<SvarForslag, "conversationId" | "senasteKopareId">,
+  t: string | null | undefined,
+  kanal: Pick<SvarKanal, "salt"> = BLOCKET_KANAL,
+): boolean {
+  const ratt = signatur(f, hemlighet(), kanal);
   if (!ratt || !t) return false;
   const a = Buffer.from(ratt);
   const b = Buffer.from(String(t));
@@ -42,10 +76,10 @@ export function giltig(f: Pick<SvarForslag, "conversationId" | "senasteKopareId"
 }
 
 /** Länken i mejlet. Null när hemligheten eller adressen saknas. */
-export function godkannLank(f: SvarForslag): string | null {
+export function godkannLank(f: SvarForslag, kanal: SvarKanal = BLOCKET_KANAL): string | null {
   const bas = lankBas();
-  const t = signatur(f);
-  return bas && t ? `${bas}/blocket-svar/${encodeURIComponent(f.conversationId)}?t=${t}` : null;
+  const t = signatur(f, hemlighet(), kanal);
+  return bas && t ? `${bas}/${kanal.vag}/${encodeURIComponent(f.conversationId)}?t=${t}` : null;
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -106,19 +140,24 @@ async function lasKropp(req: IncomingMessage): Promise<URLSearchParams> {
 }
 
 /** Svarar på /blocket-svar/<id>. Sant när vägen var vår. */
-export async function hanteraBlocketSvar(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
-  const m = url.pathname.match(/^\/blocket-svar\/([\w-]{10,200})\/?$/);
+export function hanteraBlocketSvar(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
+  return hanteraSvar(BLOCKET_KANAL, req, res, url);
+}
+
+/** Svarar på /<kanal.vag>/<id>. Sant när vägen var vår. */
+export async function hanteraSvar(kanal: SvarKanal, req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
+  const m = url.pathname.match(new RegExp(`^/${kanal.vag}/([\\w-]{10,200})/?$`));
   if (!m) return false;
   const id = decodeURIComponent(m[1]);
   if (!hemlighet()) {
     sida(res, 404, "Saknas", "<p>Svarslänkarna är avstängda.</p>");
     return true;
   }
-  const f = await lasForslag(id);
+  const f = await kanal.las(id);
   const kropp = req.method === "POST" ? await lasKropp(req) : null;
   const t = kropp?.get("t") ?? url.searchParams.get("t");
-  if (!f || !giltig(f, t)) {
-    sida(res, 403, "Ogiltig länk", '<div class="fel">Länken gäller inte längre — köparen kan ha skrivit något nytt sedan förslaget. Vänta på nästa mejl eller svara direkt på Blocket.</div>');
+  if (!f || !giltig(f, t, kanal)) {
+    sida(res, 403, "Ogiltig länk", `<div class="fel">Länken gäller inte längre — köparen kan ha skrivit något nytt sedan förslaget. Vänta på nästa mejl eller svara direkt på ${kanal.namn}.</div>`);
     return true;
   }
   if (f.status !== "forslag") {
@@ -138,7 +177,7 @@ export async function hanteraBlocketSvar(req: IncomingMessage, res: ServerRespon
 
   const atgard = kropp!.get("atgard");
   if (atgard === "avvisa") {
-    await sparaForslag({ ...f, status: "avbojt" });
+    await kanal.spara({ ...f, status: "avbojt" });
     sida(res, 200, "Inget svar", `<h1>${esc(f.rubrik)}</h1><div class="ok">Okej — inget svar skickas till ${esc(f.kopare.namn ?? "köparen")}.</div>`);
     return true;
   }
@@ -152,8 +191,8 @@ export async function hanteraBlocketSvar(req: IncomingMessage, res: ServerRespon
     return true;
   }
   try {
-    await skickaForslag(id, { skarpt: true, text });
-    sida(res, 200, "Skickat", `<h1>${esc(f.rubrik)}</h1><div class="ok">✓ Skickat till ${esc(f.kopare.namn ?? "köparen")} och syns i konversationen på Blocket:<br><br>„${esc(text).replace(/\n/g, "<br>")}“</div>`);
+    await kanal.skicka(id, { skarpt: true, text });
+    sida(res, 200, "Skickat", `<h1>${esc(f.rubrik)}</h1><div class="ok">✓ Skickat till ${esc(f.kopare.namn ?? "köparen")} och syns i konversationen på ${esc(kanal.namn)}:<br><br>„${esc(text).replace(/\n/g, "<br>")}“</div>`);
   } catch (err) {
     sida(res, 500, "Inte skickat", `<h1>${esc(f.rubrik)}</h1><div class="fel">Svaret skickades inte: ${esc(err instanceof Error ? err.message : String(err))}</div>`);
   }

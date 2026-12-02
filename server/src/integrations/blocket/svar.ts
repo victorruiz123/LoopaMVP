@@ -291,8 +291,9 @@ export async function skrivForslagLokalt(fakta: Fakta, trad: TradRad[], anropa =
   return { svar: r.svar, typ: r.typ, behoverManniska: r.behoverManniska, motivering: r.motivering, modell: `lokal:${anropa.modell}` };
 }
 
-export async function skrivForslag(fakta: Fakta, trad: TradRad[]): Promise<AiSvar & { modell: string }> {
-  if (svarsAi() === "lokal") return skrivForslagLokalt(fakta, trad);
+/** `ai` väljer modell; förval BLOCKET_SVAR_AI. Facebook-svaren (facebook/svar.ts) skickar sitt eget val. */
+export async function skrivForslag(fakta: Fakta, trad: TradRad[], ai: "gemini" | "lokal" = svarsAi()): Promise<AiSvar & { modell: string }> {
+  if (ai === "lokal") return skrivForslagLokalt(fakta, trad);
   const r = await callGeminiStructured<AiSvar>({
     purpose: "blocket_svar",
     systemPrompt: SYSTEM,

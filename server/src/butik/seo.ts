@@ -442,9 +442,10 @@ export function kanoniskVard(): string | null {
  * dem till. En robot som frågar den gamla domänen ska få ett riktigt svar som pekar vidare, inte en
  * omväg. Sitemapen får däremot flytta: den är en lista över adresser, inte en regel om en värd.
  */
-// /blocket-svar/: godkännandet av ett svarsförslag från mejlet (integrations/blocket/svarGodkann.ts). Sidan
-// finns bara på servern — omdirigerad till loopa.nu svarade marknadssajten i stället (uppmätt 2026-12-01).
-const ALDRIG = ["/c/", "/api/", "/v1/", "/health", "/robots.txt", "/blocket-svar/"];
+// /blocket-svar/ och /facebook-svar/: godkännandet av ett svarsförslag från mejlet (integrations/blocket/
+// svarGodkann.ts). Sidan finns bara på servern — omdirigerad till loopa.nu svarade marknadssajten i stället
+// (uppmätt 2026-12-01).
+const ALDRIG = ["/c/", "/api/", "/v1/", "/health", "/robots.txt", "/blocket-svar/", "/facebook-svar/"];
 
 /**
  * Är värdnamnet ett publikt namn en besökare kan ha skrivit in?
