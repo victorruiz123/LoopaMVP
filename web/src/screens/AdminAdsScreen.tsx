@@ -3,6 +3,7 @@ import { listAnnonser } from "../api";
 import { ArrowLeftIcon, CardIcon, ChevronRight, SearchIcon } from "../components/icons";
 import { formatSek } from "../lib/price";
 import { usePageTitle } from "../lib/pageTitle";
+import { partnerFran } from "../lib/partner";
 import type { AdminAnnonsRad, AdminAnnonser, AnnonsLage, PartnerSummering } from "../types";
 
 /**
@@ -208,8 +209,8 @@ export default function AdminAdsScreen({
       </section>
 
       {/*
-        PARTNERNA: företag som skickar sina kunder hit med en egen länk, och vars kunder säljer utan
-        provision. En rad per partner, också när allt är noll — då vet man att länken inte använts.
+        PARTNERNA: företag som skickar sina kunder hit med en egen länk — med 0 % provision (Global
+        Flytt) eller som ren spårlänk (Skandiamäklarna, som också har en egen flik). En rad per partner, också när allt är noll — då vet man att länken inte använts.
         Besöken räknas från driftsättningen av partnerlänken.
       */}
       {(data?.partners?.length ?? 0) > 0 && (
@@ -297,62 +298,86 @@ export default function AdminAdsScreen({
         <ul className="card-list annons-lista">
           {rader.map((r) => (
             <li key={r.id}>
-              <button className="card-row annons-rad" onClick={() => onOpenAd(r)}>
-                <span className="annons-bild" aria-hidden>
-                  {r.imageUrl ? <img src={r.imageUrl} alt="" /> : <CardIcon size={18} />}
-                </span>
-                <span className="card-row-body">
-                  <span className="card-row-title">
-                    {r.titel}
-                    <span className={`annons-lage annons-lage-${r.lage}`}>{LAGE_ETIKETT[r.lage]}</span>
-                    {r.overstyrd && <span className="admin-tag">Rättad</span>}
-                    {r.partner && <span className="admin-tag partner-tag">Via {partnerNamn.get(r.partner) ?? r.partner}</span>}
-                    {/* AI-granskningens besked, så att kön går att läsa utan att öppna varje annons. */}
-                    {r.granskning?.status === "klar" && (
-                      <span className={`admin-tag ${r.granskning.beslut === "godkann" ? "ai-tag-ok" : "ai-tag-nej"}`}>
-                        {r.granskning.beslut === "godkann" ? "AI: godkänn" : "AI: godkänn inte"}
-                      </span>
-                    )}
-                    {r.granskning?.status === "pagar" && <span className="admin-tag">AI granskar…</span>}
-                  </span>
-                  <span className="card-row-meta">
-                    {[
-                      r.id,
-                      r.ownerEmail ?? r.ownerId,
-                      r.grade ? `Betyg ${r.grade}` : null,
-                      prisText(r),
-                      // Möbeln är sänkt hos oss men någon marknadsplats ligger kvar — se annonsen.
-                      r.prisUrFas ? "pris ur fas" : null,
-                      r.dagarUppe !== null ? `${r.dagarUppe} d uppe` : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </span>
-                  <span className="card-row-meta admin-row-sub">
-                    {[
-                      `${r.statistik.visningar} visn`,
-                      `${r.statistik.listvisningar} expo`,
-                      `${r.statistik.klick} klick`,
-                      r.ctr !== null ? `${(r.ctr * 100).toFixed(1)} % CTR` : null,
-                      r.ordrar ? `${r.ordrar} order` : null,
-                      // Facebook: Marketplace-läget och grupperna som "publicerade / köade". Bara när något köats.
-                      r.facebookMarketplaceStatus ? `FB MP ${r.facebookMarketplaceStatus.toLowerCase().replace(/_/g, " ")}` : null,
-                      r.facebookGroupsTotal ? `FB grupper ${r.facebookGroupsPublished}/${r.facebookGroupsTotal}` : null,
-                      r.saknas.length ? `saknar ${r.saknas.join(", ")}` : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </span>
-                </span>
-                <span className="card-row-chevron">
-                  <ChevronRight size={16} />
-                </span>
-              </button>
+              <AnnonsRadKnapp r={r} onOpen={() => onOpenAd(r)} partnerNamn={partnerNamn} />
             </li>
           ))}
         </ul>
       )}
     </div>
+  );
+}
+
+/**
+ * En rad i annonslistan. Utbruten för att Skandiamäklarnas flik (AdminPartnerScreen) ska rita sina
+ * annonser exakt som listan gör.
+ */
+export function AnnonsRadKnapp({
+  r,
+  onOpen,
+  partnerNamn,
+}: {
+  r: AdminAnnonsRad;
+  onOpen: () => void;
+  partnerNamn: Map<string, string>;
+}) {
+  return (
+    <button className="card-row annons-rad" onClick={onOpen}>
+      {/* En SPÅRLÄNK (Skandiamäklarna) märks med en liten bricka i hörnet — se lib/partner.ts. */}
+      {r.partner && partnerFran(r.partner)?.utanProvision === false && (
+        <span className="partner-horn">{partnerNamn.get(r.partner) ?? partnerFran(r.partner)?.namn ?? r.partner}</span>
+      )}
+      <span className="annons-bild" aria-hidden>
+        {r.imageUrl ? <img src={r.imageUrl} alt="" /> : <CardIcon size={18} />}
+      </span>
+      <span className="card-row-body">
+        <span className="card-row-title">
+          {r.titel}
+          <span className={`annons-lage annons-lage-${r.lage}`}>{LAGE_ETIKETT[r.lage]}</span>
+          {r.overstyrd && <span className="admin-tag">Rättad</span>}
+          {r.partner && partnerFran(r.partner)?.utanProvision !== false && (
+            <span className="admin-tag partner-tag">Via {partnerNamn.get(r.partner) ?? r.partner}</span>
+          )}
+          {/* AI-granskningens besked, så att kön går att läsa utan att öppna varje annons. */}
+          {r.granskning?.status === "klar" && (
+            <span className={`admin-tag ${r.granskning.beslut === "godkann" ? "ai-tag-ok" : "ai-tag-nej"}`}>
+              {r.granskning.beslut === "godkann" ? "AI: godkänn" : "AI: godkänn inte"}
+            </span>
+          )}
+          {r.granskning?.status === "pagar" && <span className="admin-tag">AI granskar…</span>}
+        </span>
+        <span className="card-row-meta">
+          {[
+            r.id,
+            r.ownerEmail ?? r.ownerId,
+            r.grade ? `Betyg ${r.grade}` : null,
+            prisText(r),
+            // Möbeln är sänkt hos oss men någon marknadsplats ligger kvar — se annonsen.
+            r.prisUrFas ? "pris ur fas" : null,
+            r.dagarUppe !== null ? `${r.dagarUppe} d uppe` : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
+        <span className="card-row-meta admin-row-sub">
+          {[
+            `${r.statistik.visningar} visn`,
+            `${r.statistik.listvisningar} expo`,
+            `${r.statistik.klick} klick`,
+            r.ctr !== null ? `${(r.ctr * 100).toFixed(1)} % CTR` : null,
+            r.ordrar ? `${r.ordrar} order` : null,
+            // Facebook: Marketplace-läget och grupperna som "publicerade / köade". Bara när något köats.
+            r.facebookMarketplaceStatus ? `FB MP ${r.facebookMarketplaceStatus.toLowerCase().replace(/_/g, " ")}` : null,
+            r.facebookGroupsTotal ? `FB grupper ${r.facebookGroupsPublished}/${r.facebookGroupsTotal}` : null,
+            r.saknas.length ? `saknar ${r.saknas.join(", ")}` : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
+      </span>
+      <span className="card-row-chevron">
+        <ChevronRight size={16} />
+      </span>
+    </button>
   );
 }
 
@@ -374,7 +399,7 @@ function prisText(r: AdminAnnonsRad): string | null {
  * Länken står också utskriven och markerbar: faller urklippet (en webbläsare som nekar det) går den
  * fortfarande att kopiera för hand.
  */
-function PartnerKort({ partner: p }: { partner: PartnerSummering }) {
+export function PartnerKort({ partner: p }: { partner: PartnerSummering }) {
   const lank = p.lank ?? `https://loopa.nu/p/${p.slug}`;
   const [kopierad, setKopierad] = useState(false);
   async function kopiera() {
@@ -397,10 +422,11 @@ function PartnerKort({ partner: p }: { partner: PartnerSummering }) {
       </div>
       <div className="admin-partner-tal">
         <span><b>{p.besok}</b> besök</span>
+        {p.filmade !== undefined && <span><b>{p.filmade}</b> filmade</span>}
         <span><b>{p.annonser}</b> annonser</span>
         <span><b>{p.live}</b> uppe</span>
         <span><b>{p.salda}</b> sålda</span>
-        <span><b>{formatSek(p.saltVarde)}</b> sålt för, 0 % provision</span>
+        <span><b>{formatSek(p.saltVarde)}</b> sålt för{p.utanProvision === false ? "" : ", 0 % provision"}</span>
       </div>
     </div>
   );

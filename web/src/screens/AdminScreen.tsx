@@ -14,6 +14,7 @@ import AdminFeedbackScreen from "./AdminFeedbackScreen";
 import AdminUtskickScreen from "./AdminUtskickScreen";
 import AdminFacebookScreen from "./AdminFacebookScreen";
 import AdminRobotHalsaScreen from "./AdminRobotHalsaScreen";
+import AdminPartnerScreen from "./AdminPartnerScreen";
 import { usePageTitle } from "../lib/pageTitle";
 import { useT } from "../lib/i18n";
 
@@ -25,7 +26,7 @@ const KUNDRESA_FLIKAR = ["laget", "oversikt", "saljflode", "ingangar", "varifran
 type KundresaFlik = (typeof KUNDRESA_FLIKAR)[number];
 const arKundresa = (f: AdminFlik): f is KundresaFlik => (KUNDRESA_FLIKAR as readonly string[]).includes(f);
 
-export type AdminFlik = KundresaFlik | "annonser" | "anvandare" | "uppladdning" | "tradera" | "ordrar" | "data" | "efterlysningar" | "feedback" | "utskick" | "facebook" | "robotar";
+export type AdminFlik = KundresaFlik | "annonser" | "anvandare" | "uppladdning" | "tradera" | "ordrar" | "data" | "efterlysningar" | "feedback" | "utskick" | "facebook" | "robotar" | "skandiamaklarna";
 
 /**
  * Panelens flikar, i grupper efter ärende.
@@ -60,6 +61,8 @@ const ADMIN_GRUPPER: Array<{ id: string; namn: string; flikar: Array<{ id: Admin
       { id: "annonser", namn: "Annonser", ikon: CardIcon },
       { id: "ordrar", namn: "Ordrar", ikon: TruckIcon },
       { id: "efterlysningar", namn: "Efterlysningar", ikon: SearchIcon },
+      // Skandiamäklarnas spårlänk (loopa.nu/p/skandiamaklarna) — se AdminPartnerScreen.
+      { id: "skandiamaklarna", namn: "Skandiamäklarna", ikon: UsersIcon },
     ],
   },
   {
@@ -100,6 +103,7 @@ export default function AdminScreen({
   onOpenUser,
   onOpenAd,
   onOpenAdId,
+  onOpenAdFran,
   flik: initialFlik = "laget",
 }: {
   onBack: () => void;
@@ -108,6 +112,8 @@ export default function AdminScreen({
   onOpenAd?: (rad: AdminAnnonsRad) => void;
   /** Samma sak från Tradera-posten, som bara bär Loopa-id:t. */
   onOpenAdId?: (loopaId: string) => void;
+  /** Öppnar en annons och minns fliken, så att tillbaka landar där man var (Skandiamäklarna). */
+  onOpenAdFran?: (rad: AdminAnnonsRad, flik: AdminFlik) => void;
   /**
    * Fliken panelen öppnar på.
    *
@@ -206,7 +212,7 @@ export default function AdminScreen({
                     setFlik(f.id);
                   }}
                 >
-                  <f.ikon size={16} /> {f.id === "facebook" ? f.namn : t(f.namn)}
+                  <f.ikon size={16} /> {f.id === "facebook" || f.id === "skandiamaklarna" ? f.namn : t(f.namn)}
                   {f.id === "ordrar" && attBoka > 0 && (
                     <span className="admin-flik-notis" title={t("Frakt att boka eller adress att granska")}>{attBoka}</span>
                   )}
@@ -265,6 +271,8 @@ export default function AdminScreen({
         <AdminFacebookScreen onOpenAd={onOpenAdId} />
       ) : flik === "robotar" ? (
         <AdminRobotHalsaScreen />
+      ) : flik === "skandiamaklarna" ? (
+        <AdminPartnerScreen slug="skandiamaklarna" onOpenAd={(rad) => (onOpenAdFran ? onOpenAdFran(rad, "skandiamaklarna") : onOpenAd?.(rad))} />
       ) : (
         <>
       <p className="admin-lede">

@@ -131,7 +131,11 @@ export default function HomeScreen({
    * "loopa × partnerns logga" överst, och ingressen säger det partnern lovat sina kunder: 0 kr i
    * avgift. Går före inbjudan — länken säljaren nyss klickade på är den som förklarar varför de är här.
    */
-  const [partner] = useState(() => sparadPartner());
+  // Bara en partner med 0 %-avtal syns här. En spårlänk (Skandiamäklarna) ger exakt den vanliga sidan.
+  const [partner] = useState(() => {
+    const p = sparadPartner();
+    return p?.utanProvision && p.logga ? { ...p, logga: p.logga } : null;
+  });
 
   /**
    * Förifyllningen från affären, hämtad en gång.

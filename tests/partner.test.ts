@@ -56,6 +56,8 @@ test("klientens partnerlista är densamma som serverns", () => {
   const klient = readFileSync(path.join(import.meta.dirname, "..", "web", "src", "lib", "partner.ts"), "utf8");
   for (const p of Object.values(PARTNERS)) {
     assert.match(klient, new RegExp(`${p.slug}: \\{ slug: "${p.slug}", namn: "${p.namn}"`), `${p.slug} saknas i web/src/lib/partner.ts`);
+    // 0 %-avtalet ska stå likadant på båda sidor: klienten visar löftet, servern sätter villkoren.
+    assert.match(klient, new RegExp(`${p.slug}: \\{[^}]*utanProvision: ${p.utanProvision}`), `${p.slug}: utanProvision skiljer sig`);
   }
 });
 
@@ -94,4 +96,48 @@ test("panelen märker partnerns annonser och räknar dem", async () => {
   assert.equal(gf.annonser, lista.rader.filter((r) => r.partner === "globalflytt").length);
   assert.ok(gf.annonser >= 1);
   assert.match(gf.lank, /\/p\/globalflytt$/);
+});
+
+// ─── Skandiamäklarna: en SPÅRLÄNK — vanliga villkor, men märkt och räknad ─────────────────────
+
+test("Skandiamäklarna är en spårlänk: partner, men utan 0 %-avtal", () => {
+  const p = partnerFor("skandiamaklarna");
+  assert.equal(p?.namn, "Skandiamäklarna");
+  assert.equal(p?.utanProvision, false);
+  assert.equal(partnerFor("globalflytt")?.utanProvision, true);
+  assert.equal(besoksHandelse("skandiamaklarna"), "partner_besok_skandiamaklarna");
+  assert.ok(KLIENTHANDELSER.has("partner_besok_skandiamaklarna"));
+});
+
+test("panelen räknar Skandiamäklarnas filmade möbler och annonser var för sig", async () => {
+  const { STANDARD_ANDEL } = await import("../server/src/provision.js");
+  // Filmad via länken men aldrig iväg: märkt vid skapandet, inga villkor.
+  const filmad = await createJob(null, null, randomUUID(), null);
+  filmad.partnerVidFilmning = "skandiamaklarna";
+  await persist(filmad);
+  // Iväg via länken, på VANLIGA villkor.
+  const annons = await createJob(null, null, randomUUID(), null);
+  annons.partnerVidFilmning = "skandiamaklarna";
+  annons.saleTerms = { commissionRate: STANDARD_ANDEL, referralCreditId: null, partner: "skandiamaklarna", decidedAt: NU.toISOString() };
+  await persist(annons);
+
+  const { listaAnnonser } = await import("../server/src/adminAnnonser.js");
+  const lista = await listaAnnonser();
+  const radF = lista.rader.find((r) => r.jobId === filmad.id);
+  const radA = lista.rader.find((r) => r.jobId === annons.id);
+  assert.equal(radF?.partner, "skandiamaklarna");
+  assert.equal(radF?.begard, false);
+  assert.equal(radA?.partner, "skandiamaklarna");
+  assert.equal(radA?.begard, true);
+
+  const sk = lista.partners.find((p) => p.slug === "skandiamaklarna");
+  assert.ok(sk);
+  assert.equal(sk.utanProvision, false);
+  assert.equal(sk.filmade, 2);
+  assert.equal(sk.annonser, 1);
+  assert.match(sk.lank, /\/p\/skandiamaklarna$/);
+  // Global Flytts siffror rörs inte av Skandiamäklarnas möbler.
+  const gf = lista.partners.find((p) => p.slug === "globalflytt");
+  assert.equal(gf?.utanProvision, true);
+  assert.equal(gf?.annonser, lista.rader.filter((r) => r.partner === "globalflytt").length);
 });

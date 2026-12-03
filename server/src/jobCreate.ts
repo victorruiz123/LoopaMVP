@@ -44,6 +44,8 @@ export interface CreateJobBody {
    * skanna åt sin motpart, och en främling ska inte kunna knyta en skanning till någon annans affär.
    */
   dealId?: string | null;
+  /** Partnern säljaren kom via (web/src/lib/partner.ts). Bara ett påstående — slås upp i handleCreateJob. */
+  partner?: unknown;
   /** Klientens nyckel för den här uppladdningen. Samma nyckel från samma ägare ger tillbaka samma jobb — se findJobByClientKey. */
   clientKey?: string | null;
   /** PROTOTYP: identifieringen görs av appens webbvy mot Googles AI-läge och skickas in efteråt. Servern söker då inte själv. */

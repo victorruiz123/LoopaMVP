@@ -1,6 +1,7 @@
 import { supabase } from "./lib/supabase";
 import { t } from "./lib/i18n";
 import { inApp, onlyIdentifySpecs } from "./lib/appBridge";
+import { sparadPartner } from "./lib/partner";
 import type { AdText, AdminAnnonsDetalj, AdminAnnonser, AdminKontoDetalj, RaderingsResultat, RaderingsUnderlag, AdminUsers, AnnonsAndring, CardAnswer, ConditionJob, JobSummary, Damage, ConditionResult, DebugTrace, ListingAttribute, FurnitureIdentity, ModelCandidate, PriceEstimate, PriceLadder, PublicCard, TraderaState, TraderaPost, TraderaPosten, RobotHalsaSvar, AdminOrdrar, AdminOrderDetalj, OrderAtgard, DataSvar, DataObjekt, TrafikSvar, Kundresa, KundresaLive, KundresaTidslinje, Kampanj, Kampanjer, Oversikt, ResorSvar, Resa, Mal, Samtal, AdminEfterlysning, EfterlysningKandidat, AdminFeedbackSvar, MinInbjudan, MinAffiliate, MinaCredits, ErsattningsTyp, AdminAffiliateRad, UtbetalningsRad,
   UtskickLista,
   UtskickLage,
@@ -184,6 +185,8 @@ export async function createJob(
       brand: identity?.brand ?? null,
       model: identity?.model ?? null,
       dealId,
+      // Partnern säljaren kom via (lib/partner.ts), så att panelen kan räkna möbler filmade via länken.
+      partner: sparadPartner()?.slug ?? null,
       ...(inApp() ? { externalIdentify: true, ...(onlyIdentifySpecs() ? { identifyOnly: true } : {}) } : {}),
     }),
     signal,

@@ -294,6 +294,19 @@ async function handleCreateJob(req: IncomingMessage, res: ServerResponse, identi
   // sker när besiktningen är klar — se attachScan.
   if (dealId) await attachScan(dealId, out.jobId, identity.id);
 
+  /**
+   * PARTNERN VID FILMNINGEN. Kom säljaren via en partners länk (cookien, se web/src/lib/partner.ts)
+   * märks jobbet redan här, så att panelen kan räkna möbler som filmats via länken — också de som
+   * aldrig trycktes iväg. Villkoren sätts fortfarande först vid "Sälj med Loopa" (saleTerms.partner).
+   */
+  const { partnerFor } = await import("./partner/partners.js");
+  const partner = partnerFor(body.partner);
+  const skapat = partner ? getJobSync(out.jobId) : undefined;
+  if (partner && skapat && !skapat.partnerVidFilmning) {
+    skapat.partnerVidFilmning = partner.slug;
+    await persist(skapat).catch(() => undefined);
+  }
+
   sendJson(res, 202, out);
 }
 
@@ -773,7 +786,8 @@ async function grundvillkor(job: ConditionJob, mobelpris: number | null, partner
   const { arMassproductions } = await import("./massproductions.js");
   const las = job.saleTerms ?? null;
   const partner = partnerFor(las ? las.partner : partnerSlug);
-  if (partner) {
+  // En spårpartner (utanProvision falskt) ger samma villkor som utan länk — se partner/partners.ts.
+  if (partner?.utanProvision) {
     return {
       last: !!las,
       valdGratis: false,
@@ -908,7 +922,9 @@ async function handlePublishTradera(jobId: string, req: IncomingMessage, res: Se
     const { partnerFor } = await import("./partner/partners.js");
     const agare = ownerIdOf(job);
     const partner = partnerFor(body.partner);
-    if (!partner && !arMp && body.anvandGratis === true) {
+    // Bara en partner med 0 %-avtal ändrar villkoren. En spårpartner märker annonsen och inget mer.
+    const nollProvision = partner?.utanProvision === true;
+    if (!nollProvision && !arMp && body.anvandGratis === true) {
       const { anvandKredit } = await import("./referral/regler.js");
       nyKredit = agare ? await anvandKredit(agare, readiness.plan.loopaId) : null;
       if (!nyKredit) {
@@ -919,13 +935,13 @@ async function handlePublishTradera(jobId: string, req: IncomingMessage, res: Se
       }
     }
     job.saleTerms = {
-      commissionRate: partner || nyKredit ? GRATIS_ANDEL : STANDARD_ANDEL,
+      commissionRate: nollProvision || nyKredit ? GRATIS_ANDEL : STANDARD_ANDEL,
       referralCreditId: nyKredit?.id ?? null,
       partner: partner?.slug ?? null,
       ersattning: mpVal,
       decidedAt: new Date().toISOString(),
     };
-    if (partner) console.info(`[partner] job ${jobId} läggs upp via ${partner.namn} — 0 % provision.`);
+    if (partner) console.info(`[partner] job ${jobId} läggs upp via ${partner.namn}${nollProvision ? " — 0 % provision" : ""}.`);
   }
 
   try {

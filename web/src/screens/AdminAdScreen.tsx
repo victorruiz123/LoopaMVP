@@ -3,6 +3,7 @@ import { getAnnons, imageUrl, patchAnnons, provRedigering, startaGranskning } fr
 import { ArrowLeftIcon, CardIcon } from "../components/icons";
 import { formatSek } from "../lib/price";
 import { usePageTitle } from "../lib/pageTitle";
+import { partnerFran } from "../lib/partner";
 import type { AdminAnnonsDetalj, AnnonsAndring, AnnonsGranskning, AnnonsOverstyrning, BlocketPaket, BlocketPublication, ChannelPlan, KanalPrisLage, KvarlamnadAnnons } from "../types";
 
 /**
@@ -107,6 +108,10 @@ export default function AdminAdScreen({
       </button>
 
       <header className="annons-topp">
+        {/* Kom möbeln via en spårlänk (Skandiamäklarna) står det i en liten bricka i hörnet. */}
+        {annons.partner && partnerFran(annons.partner)?.utanProvision === false && (
+          <span className="partner-horn">{partnerFran(annons.partner)?.namn}</span>
+        )}
         <span className="annons-bild stor" aria-hidden>
           {annons.imageUrl ? <img src={annons.imageUrl} alt="" /> : <CardIcon size={22} />}
         </span>

@@ -83,7 +83,8 @@ type Screen =
   | { name: "adminUser"; userId: string; user?: AdminUser; flik?: AdminUserFlik; back?: Screen }
   // Den enskilda annonsen, i redigeringsvyn. Nås ur panelens annonsflik, aldrig direkt — rollen
   // prövas på servern vid varje anrop.
-  | { name: "adminAd"; loopaId: string };
+  // `fran`: panelens flik annonsen öppnades ur, så att tillbaka landar där (annonsfliken som förval).
+  | { name: "adminAd"; loopaId: string; fran?: AdminFlik };
 
 /**
  * Flödet: märke -> bilder -> VÄLJ MODELL -> specifikationer -> pris -> skick -> annons.
@@ -633,6 +634,7 @@ function FlowApp() {
             onOpenUser={(u) => setScreen({ name: "adminUser", userId: u.id, user: u })}
             onOpenAd={(rad) => setScreen({ name: "adminAd", loopaId: rad.id })}
             onOpenAdId={(loopaId) => setScreen({ name: "adminAd", loopaId })}
+            onOpenAdFran={(rad, flik) => setScreen({ name: "adminAd", loopaId: rad.id, fran: flik })}
           />
         );
       case "adminAd": {
@@ -640,7 +642,7 @@ function FlowApp() {
         return (
           <AdminAdScreen
             loopaId={screen.loopaId}
-            onBack={() => setScreen({ name: "admin", flik: "annonser" })}
+            onBack={() => setScreen({ name: "admin", flik: fran.fran ?? "annonser" })}
             // Mejladressen i annonsens huvud leder till kontot, och öppnar den flik frågan gällde:
             // den som klickar där undrar vem säljaren är och var möbeln står, inte vad de mer lagt upp.
             onOpenSaljare={(userId) => setScreen({ name: "adminUser", userId, flik: "konto", back: fran })}

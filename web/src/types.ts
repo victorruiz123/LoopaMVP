@@ -1139,8 +1139,10 @@ export interface AdminAnnonsRad {
   ordrar: number;
   /** AI-granskningens senaste besked. Null = aldrig granskad. */
   granskning?: { status: AnnonsGranskning["status"]; beslut: AnnonsGranskning["beslut"] } | null;
-  /** Partnern annonsen kom via, som slug. Saknas från äldre servrar. */
+  /** Partnern möbeln kom via (vid filmningen eller vid "Sälj med Loopa"), som slug. Saknas från äldre servrar. */
   partner?: string | null;
+  /** "Sälj med Loopa" är tryckt — villkoren är satta. Saknas från äldre servrar. */
+  begard?: boolean;
 }
 
 export interface AnnonsOverstyrning {
@@ -1293,7 +1295,11 @@ export interface PartnerSummering {
   namn: string;
   /** Hela länken. Saknas från äldre servrar — då byggs den på loopa.nu. */
   lank?: string;
+  /** 0 %-avtal. Falskt för en ren spårlänk. Saknas från äldre servrar (då var alla 0 %). */
+  utanProvision?: boolean;
   besok: number;
+  /** Möbler filmade via länken, annons eller ej. Saknas från äldre servrar. */
+  filmade?: number;
   annonser: number;
   live: number;
   salda: number;

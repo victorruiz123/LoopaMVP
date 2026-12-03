@@ -1,8 +1,14 @@
 /**
  * Partnerna: företag som rekommenderar Loopa till sina kunder, med en egen länk.
  *
- * REGELN, i en mening: en annons som läggs upp via en partners länk bär partnerns namn och säljs
- * utan Loopas provision.
+ * REGELN, i en mening: en annons som läggs upp via en partners länk bär partnerns namn — och säljs
+ * utan Loopas provision när avtalet säger det (`utanProvision`).
+ *
+ * TVÅ SORTERS PARTNER. Global Flytt har lovat sina kunder 0 kr i avgift: startsidan visar deras logga
+ * och villkoren blir 0 %. Skandiamäklarna är en SPÅRLÄNK: säljaren ser exakt den vanliga sidan och
+ * säljer på vanliga villkor, och det enda länken gör är att annonserna och besöken går att räkna i
+ * panelen (fliken Skandiamäklarna). Allt som ändrar vad säljaren ser eller betalar grindas på
+ * `utanProvision`.
  *
  * SKILT FRÅN BÅDA PROGRAMMEN. En inbjudan (referral/) ger EN gratisförsäljning till den som bjöd in,
  * affiliate (affiliate/) ger den som värvade 5 %. En partner ger ingen något — det är säljaren som
@@ -24,10 +30,16 @@ export interface Partner {
   /** Det som står i länken och på möbelns villkor. Byts aldrig — gamla annonser pekar på det. */
   slug: string;
   namn: string;
+  /**
+   * Sant: partnerns kunder säljer med 0 % provision, och startsidan säger det. Falskt: bara spårning —
+   * säljaren ser och betalar exakt som utan länken.
+   */
+  utanProvision: boolean;
 }
 
 export const PARTNERS: Record<string, Partner> = {
-  globalflytt: { slug: "globalflytt", namn: "Global Flytt" },
+  globalflytt: { slug: "globalflytt", namn: "Global Flytt", utanProvision: true },
+  skandiamaklarna: { slug: "skandiamaklarna", namn: "Skandiamäklarna", utanProvision: false },
 };
 
 /** Partnern bakom en slug, eller null. Förlåtande mot versaler och mellanslag, inte mot något annat. */

@@ -7385,3 +7385,19 @@ body:has(.pg-intro, .pg-camera, .pg-review) .guide-knapp { display: none; }
 
 /* Siffran på Ordrar-fliken: köpare som valt tider och väntar på att vi bokar bilen. */
 .admin-flik-notis { margin-left: 6px; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 800; display: inline-grid; place-items: center; line-height: 1; }
+
+/* ---- spårlänkens bricka och Skandiamäklarnas flik ----
+   Se AdminAdsScreen (AnnonsRadKnapp), AdminAdScreen och AdminPartnerScreen. Liten och i hörnet:
+   den säger varifrån möbeln kom, inte något man ska göra. */
+.annons-rad, .annons-topp { position: relative; }
+.partner-horn {
+  position: absolute; top: 6px; right: 8px; z-index: 1;
+  padding: 1px 6px; border-radius: 4px;
+  background: #e8f0fb; color: #1d4f91;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.02em; line-height: 1.5;
+  pointer-events: none;
+}
+.annons-topp .partner-horn { top: 0; right: 0; }
+.admin-partner-rubrik { font-size: var(--fs-base); font-weight: 700; margin: 18px 0 8px; }
+.annons-rad:has(.partner-horn) .card-row-title { padding-right: 104px; }
+.annons-topp:has(.partner-horn) h1 { padding-right: 110px; }

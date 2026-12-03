@@ -22,13 +22,25 @@ import globalflyttLogga from "../assets/partner/globalflytt.png";
 export interface Partner {
   slug: string;
   namn: string;
-  logga: string;
+  /** Loggan i startsidans "loopa × partner". Bara för en partner med 0 %-avtal. */
+  logga: string | null;
+  /**
+   * Sant: 0 % provision, och startsidan säger det med partnerns logga. Falskt: en ren SPÅRLÄNK —
+   * säljaren ser exakt den vanliga sidan, och länken märker bara besöket och möblerna för panelen.
+   */
+  utanProvision: boolean;
 }
 
 /** Samma lista som servern (server/src/partner/partners.ts), med loggan som servern inte behöver. */
 const PARTNERS: Record<string, Partner> = {
-  globalflytt: { slug: "globalflytt", namn: "Global Flytt", logga: globalflyttLogga },
+  globalflytt: { slug: "globalflytt", namn: "Global Flytt", logga: globalflyttLogga, utanProvision: true },
+  skandiamaklarna: { slug: "skandiamaklarna", namn: "Skandiamäklarna", logga: null, utanProvision: false },
 };
+
+/** Partnern bakom en slug, för panelens märkning. Null för en okänd slug. */
+export function partnerFran(slug: string): Partner | null {
+  return PARTNERS[slug] ?? null;
+}
 
 const COOKIE = "loopa_partner";
 const GILTIG_S = 30 * 24 * 60 * 60;

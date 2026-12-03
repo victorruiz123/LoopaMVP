@@ -90,8 +90,13 @@ export interface AdminAnnonsRad {
   saknas: string[];
   /** Sant när en admin rättat något på annonsen. */
   overstyrd: boolean;
-  /** Partnern annonsen kom via (ConditionJob.saleTerms.partner), som slug. Null = ingen. */
+  /**
+   * Partnern möbeln kom via, som slug: villkorens partner (saleTerms.partner) eller, före "Sälj med
+   * Loopa", den som stod på jobbet när det filmades (partnerVidFilmning). Null = ingen.
+   */
   partner: string | null;
+  /** Säljaren har tryckt "Sälj med Loopa" — villkoren är satta. Det som skiljer en annons från en filmning. */
+  begard: boolean;
 
   // --- pris ---
   /** Priset som ligger nu: prisstegen om den finns, annars prismotorns förslag. */
@@ -334,7 +339,8 @@ function radAv(
     grade: job.result?.grade?.grade ?? null,
     saknas: produkt ? shopReadiness(produkt).missing : ["besiktning"],
     overstyrd: !!overstyrning,
-    partner: job.saleTerms?.partner ?? null,
+    partner: job.saleTerms?.partner ?? job.partnerVidFilmning ?? null,
+    begard: !!job.saleTerms,
 
     prisNu: produkt?.priceSek ?? (ladder ? Math.round(ladder.currentPrice) : null),
     prisStart: ladder ? Math.round(ladder.startPrice) : null,
@@ -428,13 +434,17 @@ export interface PartnerSummering {
   namn: string;
   /** Hela länken, att kopiera ur panelen och skicka till partnern. */
   lank: string;
+  /** Partnerns kunder säljer med 0 % provision. Falskt för en ren spårlänk (partner/partners.ts). */
+  utanProvision: boolean;
   /** Besök via länken. Räknas från driftsättningen; en besökare som laddar om räknas två gånger. */
   besok: number;
+  /** Möbler som filmats via länken, oavsett om de blev en annons. Borttagna räknas med. */
+  filmade: number;
   /** Annonser som lagts upp via länken — "Sälj med Loopa" tryckt med partnern. Borttagna räknas med. */
   annonser: number;
   live: number;
   salda: number;
-  /** Möbelpris för det som sålts, alltså vad partnerns kunder fått ut utan provision. */
+  /** Möbelpris för det som sålts via länken. */
   saltVarde: number;
 }
 
@@ -449,8 +459,10 @@ async function partnerSummering(rader: AdminAnnonsRad[]): Promise<PartnerSummeri
       slug: p.slug,
       namn: p.namn,
       lank: partnerLank(p.slug),
+      utanProvision: p.utanProvision,
       besok: global[besoksHandelse(p.slug)] ?? 0,
-      annonser: egna.length,
+      filmade: egna.length,
+      annonser: egna.filter((r) => r.begard).length,
       live: egna.filter((r) => r.lage === "live").length,
       salda: salda.length,
       saltVarde: salda.reduce((s, r) => s + (r.prisNu ?? 0), 0),

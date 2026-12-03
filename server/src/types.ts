@@ -1175,6 +1175,11 @@ export interface ConditionJob {
    */
   dealId?: string | null;
   /**
+   * Partnern säljaren kom via när möbeln FILMADES (partner/partners.ts), satt vid skapandet ur
+   * klientens partnercookie. Bara för panelens räkning; villkoren står i saleTerms.partner.
+   */
+  partnerVidFilmning?: string | null;
+  /**
    * Jobbet är byggt på NÅGON ANNANS annonsbilder, inte på ett filmat varv (Trygg affär, köparens
    * analys).
    *
