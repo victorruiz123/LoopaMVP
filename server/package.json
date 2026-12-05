@@ -10,7 +10,8 @@
     "statistik:svep": "tsx src/kanalStatistik-kor.ts",
     "statistik:brev": "tsx src/statistikBrev-kor.ts",
     "blocket:svar": "tsx src/integrations/blocket/svar-kor.ts",
-    "facebook:svar": "tsx src/integrations/facebook/svar-kor.ts"
+    "facebook:svar": "tsx src/integrations/facebook/svar-kor.ts",
+    "tradera:svar": "tsx src/integrations/tradera/svar-kor.ts"
   },
   "dependencies": {
     "@google/genai": "^2.17.1",

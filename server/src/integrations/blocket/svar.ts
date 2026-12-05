@@ -272,6 +272,14 @@ export interface SvarForslag {
   status: "forslag" | "skickat" | "inaktuellt" | "avbojt";
   skapatAt: string;
   skickatAt?: string | null;
+  /** Tradera automatläge: skickas av sig själv efter den här tiden, om ingen trycker "Svara inte" innan. */
+  autoEfter?: string | null;
+  /** Varför förslaget INTE skickas av sig själv i automatläget. Visas i mejlet. */
+  autoSkal?: string | null;
+  /** Sant när roboten skickade svaret av sig själv (inte en människa). */
+  autoSkickat?: boolean;
+  /** Hur många svar roboten skickat av sig själv i tråden — förs vidare från förslag till förslag. */
+  autoAntal?: number;
   skickadText?: string | null;
 }
 

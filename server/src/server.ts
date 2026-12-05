@@ -58,6 +58,7 @@ import { startBlocketVakt } from "./integrations/blocket/vakt.js";
 import { startBlocketSvar } from "./integrations/blocket/svar.js";
 import { hanteraBlocketSvar } from "./integrations/blocket/svarGodkann.js";
 import { hanteraFacebookSvar, startFacebookSvar } from "./integrations/facebook/svar.js";
+import { hanteraTraderaSvar, startTraderaSvar } from "./integrations/tradera/svar.js";
 import { startRobotHalsa } from "./robotHalsa.js";
 import { startKanalStatistik, statistikFor } from "./kanalStatistik.js";
 import { onListingLive, startFacebookWorkers } from "./integrations/facebook/queue.js";
@@ -2327,6 +2328,7 @@ const server = http.createServer(async (req, res) => {
     // Godkännandet av ett Blocket-svarsförslag från mejlet (integrations/blocket/svarGodkann.ts).
     if (segments[0] === "blocket-svar" && (await hanteraBlocketSvar(req, res, url))) return;
     if (segments[0] === "facebook-svar" && (await hanteraFacebookSvar(req, res, url))) return;
+    if (segments[0] === "tradera-svar" && (await hanteraTraderaSvar(req, res, url))) return;
 
     if (segments[0] === "health") {
       return sendJson(res, 200, { ok: true, service: "condition-grading-server" });
@@ -3605,6 +3607,8 @@ startBlocketVakt();
 startBlocketSvar();
 // Samma förslagsrobot för Facebook Marketplace (integrations/facebook/svar.ts). Av tills FACEBOOK_SVAR=forslag.
 startFacebookSvar();
+// Och för Tradera-inkorgen (integrations/tradera/svar.ts). Av tills TRADERA_SVAR=forslag.
+startTraderaSvar();
 
 // Robotarnas dagliga hälsokontroll: Blocket, Tradera och Facebook klockan sju, med rapport i panelen
 // och brev till adminadresserna när något inte är grönt. Se robotHalsa.ts.

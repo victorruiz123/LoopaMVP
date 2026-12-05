@@ -119,7 +119,11 @@ function forslagSida(f: SvarForslag, t: string): string {
     : "";
   return `<h1>${esc(f.rubrik)}</h1>
 <div class="sub">${esc(vem)} · ${f.fakta.annonsprisSek ?? "?"} kr i annonsen</div>
-<div class="trad">${trad}</div>${varn}
+<div class="trad">${trad}</div>${varn}${
+    f.autoEfter
+      ? `<div class="varn">⏱ Skickas automatiskt ${esc(new Date(f.autoEfter).toLocaleString("sv-SE", { timeZone: "Europe/Stockholm", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))} om du inte trycker "Svara inte".</div>`
+      : ""
+  }
 <form method="post" id="svar">
 <input type="hidden" name="t" value="${esc(t)}">
 <label class="lbl" for="text">Svaret som skickas (går att ändra):</label>
