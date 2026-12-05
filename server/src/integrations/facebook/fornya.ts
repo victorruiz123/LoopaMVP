@@ -14,10 +14,10 @@
  */
 
 import type { Page } from "playwright";
-import { facebookConfigured } from "./config.js";
+import { facebookConfigured, facebookDryRun } from "./config.js";
 import { FacebookInterrupt } from "./checkpoint.js";
 import { assertNoInterrupt, fbUrl, recordInterrupt, screenshot, withFacebookBrowser } from "./session.js";
-import { logEvent } from "./store.js";
+import { logEvent, readSettings } from "./store.js";
 
 const WORKER = "fornya";
 const DIALOG = '[role="dialog"][aria-label="Förnya inlägg"]';
@@ -88,7 +88,27 @@ export async function fornyaInlagg(opts: { skarpt: boolean }): Promise<FornyaRes
         await logEvent({ worker: WORKER, level: "warning", action: "INGEN_LISTA", target: null, detail: `Dialogen "Förnya inlägg" syntes inte (${page.url()}). Skärmbild: ${bild ?? "–"}` });
         return { skarpt: opts.skarpt, rader };
       }
-      await page.waitForTimeout(2_000); // raderna laddas efter dialogens ram
+      // Raderna laddas efter dialogens ram. Vänta tills antingen en radknapp eller tomtexten syns (uppmätt
+      // 2026-12-05: "Du har inga fler inlägg som är kvalificerade för att kunna förnyas.") — annars kan en
+      // långsam sida se tom ut.
+      const laddad = await page
+        .waitForFunction(
+          ({ d, k }) => {
+            const el = document.querySelector(d);
+            return !!el && (el.querySelector(k) !== null || /inga (fler )?inlägg/i.test((el as HTMLElement).innerText));
+          },
+          { d: DIALOG, k: RADKNAPPAR },
+          { timeout: 20_000 },
+        )
+        .then(() => true)
+        .catch(() => false);
+      if (!laddad) {
+        await assertNoInterrupt(page, "förnya: väntar på raderna");
+        const bild = await screenshot(page, "fornya_okand_lista");
+        await logEvent({ worker: WORKER, level: "warning", action: "OKAND_LISTA", target: null, detail: `Dialogen visade varken inlägg eller tomtexten inom 20 s. Skärmbild: ${bild ?? "–"}` });
+        return { skarpt: opts.skarpt, rader };
+      }
+      await page.waitForTimeout(1_000); // låt resten av raderna komma med
 
       if (!opts.skarpt) {
         for (const t of await radTexter(page, KNAPP)) rader.push({ ...tolkaRad(t), status: "att-fornya" });
@@ -100,12 +120,12 @@ export async function fornyaInlagg(opts: { skarpt: boolean }): Promise<FornyaRes
         const kvar = await dialog.locator(KNAPP).count();
         if (!kvar) break;
         const rad = tolkaRad((await radTexter(page, KNAPP))[0] ?? "");
-        const fornyadeFore = await dialog.locator(KLAR).count();
         await dialog.locator(KNAPP).first().click();
+        // Klart när en Förnya-knapp mindre finns: knappen har bytt till "Förnyad" (uppmätt) eller raden försvunnit.
         const ok = await page
           .waitForFunction(
-            ({ d, k, n }) => (document.querySelector(d)?.querySelectorAll(k).length ?? 0) > n,
-            { d: DIALOG, k: KLAR, n: fornyadeFore },
+            ({ d, k, n }) => (document.querySelector(d)?.querySelectorAll(k).length ?? 0) < n,
+            { d: DIALOG, k: KNAPP, n: kvar },
             { timeout: 15_000 },
           )
           .then(() => true)
@@ -130,28 +150,41 @@ export async function fornyaInlagg(opts: { skarpt: boolean }): Promise<FornyaRes
 }
 
 /**
+ * Ett automatiskt varv. Står still när Marketplace är pausat i panelen, och bara listar (klickar inget)
+ * när FACEBOOK_DRY_RUN är på — samma brytare som resten av Facebook-roboten.
+ */
+export async function automatisktVarv(): Promise<FornyaResultat | null> {
+  if ((await readSettings()).marketplacePaused) {
+    console.info("[facebook-fornya] Marketplace är pausat i panelen — hoppar över");
+    return null;
+  }
+  const skarpt = !facebookDryRun();
+  const r = await fornyaInlagg({ skarpt });
+  const n = r.rader.filter((x) => x.status === "fornyad").length;
+  if (n) console.info(`[facebook-fornya] förnyade ${n}: ${r.rader.filter((x) => x.status === "fornyad").map((x) => x.rubrik).join(", ")}`);
+  if (!skarpt && r.rader.length) console.info(`[facebook-fornya] FACEBOOK_DRY_RUN — skulle ha förnyat: ${r.rader.map((x) => x.rubrik).join(", ")}`);
+  return r;
+}
+
+/**
  * FACEBOOK_FORNYA=pa slår på den automatiska förnyelsen, var FACEBOOK_FORNYA_TIMMAR:e timme (6). Av som förval.
  * Facebook låter ett inlägg förnyas först efter några dagar, så täta varv gör ingen nytta.
+ * Returnerar om den startades (för testerna).
  */
-export function startFacebookFornya(): void {
+export function startFacebookFornya(): boolean {
   const lage = (process.env.FACEBOOK_FORNYA ?? "av").trim().toLowerCase();
   if (lage !== "pa" && lage !== "på") {
     console.info(`[facebook-fornya] avstängd (FACEBOOK_FORNYA=${lage})`);
-    return;
+    return false;
   }
   if (!facebookConfigured()) {
     console.info("[facebook-fornya] Facebook är inte konfigurerat — av");
-    return;
+    return false;
   }
   const timmar = Math.max(1, Number(process.env.FACEBOOK_FORNYA_TIMMAR ?? 6) || 6);
-  const varv = () =>
-    fornyaInlagg({ skarpt: true })
-      .then((r) => {
-        const n = r.rader.filter((x) => x.status === "fornyad").length;
-        if (n) console.info(`[facebook-fornya] förnyade ${n}: ${r.rader.map((x) => x.rubrik).join(", ")}`);
-      })
-      .catch((err) => console.warn(`[facebook-fornya] körningen föll: ${err instanceof Error ? err.message : String(err)}`));
+  const varv = () => automatisktVarv().catch((err) => console.warn(`[facebook-fornya] körningen föll: ${err instanceof Error ? err.message : String(err)}`));
   setTimeout(() => void varv(), 20 * 60_000).unref();
   setInterval(() => void varv(), timmar * 3_600_000).unref();
   console.info(`[facebook-fornya] på, var ${timmar}:e timme`);
+  return true;
 }
