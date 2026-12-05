@@ -13,8 +13,10 @@
  * annonsen, det flyttar den bara upp i flödet.
  */
 
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
 import type { Page } from "playwright";
-import { facebookConfigured, facebookDryRun } from "./config.js";
+import { facebookConfigured, facebookDataDir, facebookDryRun } from "./config.js";
 import { FacebookInterrupt } from "./checkpoint.js";
 import { assertNoInterrupt, fbUrl, recordInterrupt, screenshot, withFacebookBrowser } from "./session.js";
 import { logEvent, readSettings } from "./store.js";
@@ -144,9 +146,56 @@ export async function fornyaInlagg(opts: { skarpt: boolean }): Promise<FornyaRes
       return { skarpt: true, rader };
     } catch (err) {
       if (err instanceof FacebookInterrupt) await recordInterrupt(err, { worker: WORKER }, rader.length ? `förnyade ${rader.length}` : null);
+      else {
+        const bild = await screenshot(page, "fornya_kraschade");
+        await logEvent({ worker: WORKER, level: "error", action: "FORNYA_FEL", target: null, detail: `${err instanceof Error ? err.message : String(err)} (efter ${rader.length} förnyade). Skärmbild: ${bild ?? "–"}` });
+      }
       throw err;
     }
   });
+}
+
+// ─── Schemat: var FACEBOOK_FORNYA_DAGAR:e dag (3), oberoende av omstarter ──────────────────────────
+
+/** Sparas i data/facebook/fornya.json så att en omstart av servern inte nollställer räkningen. */
+export interface FornyaTillstand {
+  /** Senaste varvet som gick igenom utan fel. */
+  senastKlartAt: string | null;
+  /** Senaste försöket, lyckat eller inte. */
+  senastForsokAt: string | null;
+}
+
+const TIMME = 3_600_000;
+/** Efter ett misslyckat varv: nytt försök så här snart, inte först om tre dagar. */
+const OMFORSOK_TIMMAR = 6;
+
+export function fornyaDagar(): number {
+  const n = Number(process.env.FACEBOOK_FORNYA_DAGAR ?? 3);
+  return Number.isFinite(n) && n > 0 ? n : 3;
+}
+
+/** Är det dags för ett varv? Ren logik, testas. */
+export function arDags(t: FornyaTillstand, nu: number, dagar = fornyaDagar()): boolean {
+  const klart = t.senastKlartAt ? Date.parse(t.senastKlartAt) : NaN;
+  const forsok = t.senastForsokAt ? Date.parse(t.senastForsokAt) : NaN;
+  if (Number.isFinite(forsok) && nu - forsok < OMFORSOK_TIMMAR * TIMME) return false; // vila efter varje försök
+  return !Number.isFinite(klart) || nu - klart >= dagar * 24 * TIMME - 30 * 60_000; // halvtimmes marginal mot timkollen
+}
+
+const tillstandsFil = () => path.join(facebookDataDir(), "fornya.json");
+
+export async function lasTillstand(): Promise<FornyaTillstand> {
+  try {
+    const t = JSON.parse(await readFile(tillstandsFil(), "utf-8")) as Partial<FornyaTillstand>;
+    return { senastKlartAt: t.senastKlartAt ?? null, senastForsokAt: t.senastForsokAt ?? null };
+  } catch {
+    return { senastKlartAt: null, senastForsokAt: null };
+  }
+}
+
+async function sparaTillstand(t: FornyaTillstand): Promise<void> {
+  await mkdir(path.dirname(tillstandsFil()), { recursive: true });
+  await writeFile(tillstandsFil(), JSON.stringify(t, null, 2));
 }
 
 /**
@@ -167,8 +216,31 @@ export async function automatisktVarv(): Promise<FornyaResultat | null> {
 }
 
 /**
- * FACEBOOK_FORNYA=pa slår på den automatiska förnyelsen, var FACEBOOK_FORNYA_TIMMAR:e timme (6). Av som förval.
- * Facebook låter ett inlägg förnyas först efter några dagar, så täta varv gör ingen nytta.
+ * Timkollen: kör ett varv om det är dags (arDags) och bokför utfallet. Ett varv räknas som klart bara när
+ * det gick utan fel; annars görs ett nytt försök om OMFORSOK_TIMMAR. Returnerar om ett varv kördes.
+ */
+export async function kollaOchKor(nu = Date.now()): Promise<boolean> {
+  const t = await lasTillstand();
+  if (!arDags(t, nu)) return false;
+  const forsokAt = new Date(nu).toISOString();
+  await sparaTillstand({ ...t, senastForsokAt: forsokAt });
+  try {
+    const r = await automatisktVarv();
+    if (r === null) {
+      // Pausat: räkna inte som försök, så att varvet körs inom en timme efter att pausen hävts.
+      await sparaTillstand(t);
+      return false;
+    }
+    if (!r.rader.some((x) => x.status === "fel")) await sparaTillstand({ senastKlartAt: forsokAt, senastForsokAt: forsokAt });
+  } catch (err) {
+    console.warn(`[facebook-fornya] körningen föll, nytt försök om ${OMFORSOK_TIMMAR} h: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  return true;
+}
+
+/**
+ * FACEBOOK_FORNYA=pa slår på den automatiska förnyelsen: var FACEBOOK_FORNYA_DAGAR:e dag (3). Av som förval.
+ * Kollar en gång i timmen om det är dags; när det senast gick står i data/facebook/fornya.json.
  * Returnerar om den startades (för testerna).
  */
 export function startFacebookFornya(): boolean {
@@ -181,10 +253,9 @@ export function startFacebookFornya(): boolean {
     console.info("[facebook-fornya] Facebook är inte konfigurerat — av");
     return false;
   }
-  const timmar = Math.max(1, Number(process.env.FACEBOOK_FORNYA_TIMMAR ?? 6) || 6);
-  const varv = () => automatisktVarv().catch((err) => console.warn(`[facebook-fornya] körningen föll: ${err instanceof Error ? err.message : String(err)}`));
-  setTimeout(() => void varv(), 20 * 60_000).unref();
-  setInterval(() => void varv(), timmar * 3_600_000).unref();
-  console.info(`[facebook-fornya] på, var ${timmar}:e timme`);
+  const kolla = () => kollaOchKor().catch((err) => console.warn(`[facebook-fornya] timkollen föll: ${err instanceof Error ? err.message : String(err)}`));
+  setTimeout(() => void kolla(), 20 * 60_000).unref();
+  setInterval(() => void kolla(), TIMME).unref();
+  console.info(`[facebook-fornya] på, var ${fornyaDagar()}:e dag (kollar varje timme)`);
   return true;
 }

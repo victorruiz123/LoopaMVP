@@ -6,7 +6,7 @@
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
@@ -100,7 +100,7 @@ beforeEach(async () => {
   await store.writeSettings({ marketplacePaused: false }, null);
 });
 
-const { tolkaRad, fornyaInlagg, automatisktVarv, startFacebookFornya } = await import("../server/src/integrations/facebook/fornya.ts");
+const { tolkaRad, fornyaInlagg, automatisktVarv, startFacebookFornya, arDags, kollaOchKor, lasTillstand } = await import("../server/src/integrations/facebook/fornya.ts");
 const { FacebookInterrupt } = await import("../server/src/integrations/facebook/checkpoint.ts");
 const store = await import("../server/src/integrations/facebook/store.ts");
 
@@ -222,4 +222,78 @@ test("startFacebookFornya: av som förval, på med FACEBOOK_FORNYA=pa, av utan F
   process.env.FACEBOOK_ENABLED = "1";
   assert.equal(startFacebookFornya(), true); // timrarna är unref:ade och första varvet om 20 min — testet hänger inte
   delete process.env.FACEBOOK_FORNYA;
+});
+
+// ─── Schemat ─────────────────────────────────────────────────────────────────────────────────────
+
+const H = 3_600_000;
+const T0 = Date.parse("2026-12-05T12:00:00Z");
+const iso = (ms: number) => new Date(ms).toISOString();
+
+test("arDags: första gången direkt, sedan var 3:e dag", () => {
+  assert.equal(arDags({ senastKlartAt: null, senastForsokAt: null }, T0, 3), true);
+  const klart = { senastKlartAt: iso(T0), senastForsokAt: iso(T0) };
+  assert.equal(arDags(klart, T0 + 1 * H, 3), false);
+  assert.equal(arDags(klart, T0 + 47 * H, 3), false);
+  assert.equal(arDags(klart, T0 + 71 * H, 3), false);
+  assert.equal(arDags(klart, T0 + 72 * H - 20 * 60_000, 3), true); // timkollen får en halvtimmes marginal
+  assert.equal(arDags(klart, T0 + 72 * H, 3), true);
+});
+
+test("arDags: efter ett misslyckat försök nytt försök om 6 h, inte om 3 dagar", () => {
+  const fel = { senastKlartAt: iso(T0 - 100 * H), senastForsokAt: iso(T0) };
+  assert.equal(arDags(fel, T0 + 5 * H, 3), false);
+  assert.equal(arDags(fel, T0 + 6 * H, 3), true);
+  assert.equal(arDags({ senastKlartAt: null, senastForsokAt: iso(T0) }, T0 + 1 * H, 3), false);
+});
+
+const tillstand = (t: object) => writeFileSync(path.join(process.env.FACEBOOK_DATA_DIR!, "fornya.json"), JSON.stringify(t));
+
+test("kollaOchKor: kör när det är dags och bokför klart — nästa koll samma dag kör inte", async () => {
+  tillstand({});
+  assert.equal(await kollaOchKor(T0), true);
+  assert.equal(klick.length, 3);
+  assert.deepEqual(await lasTillstand(), { senastKlartAt: iso(T0), senastForsokAt: iso(T0) });
+  assert.equal(await kollaOchKor(T0 + 1 * H), false);
+  assert.equal(await kollaOchKor(T0 + 48 * H), false);
+  assert.equal(besok, 1);
+  assert.equal(await kollaOchKor(T0 + 72 * H), true);
+  assert.equal(besok, 2);
+});
+
+test("kollaOchKor: tillståndet ligger på disk — en omstart nollställer inte räkningen", async () => {
+  tillstand({ senastKlartAt: iso(T0 - 24 * H), senastForsokAt: iso(T0 - 24 * H) });
+  assert.equal(await kollaOchKor(T0), false); // som en nystartad server: läser filen, inte minnet
+  assert.equal(besok, 0);
+});
+
+test("kollaOchKor: en knapp som fastnar räknas inte som klart — nytt försök om 6 h", async () => {
+  tillstand({ senastKlartAt: iso(T0 - 100 * H) });
+  lage = "fastnar";
+  assert.equal(await kollaOchKor(T0), true);
+  const t = await lasTillstand();
+  assert.equal(t.senastKlartAt, iso(T0 - 100 * H));
+  assert.equal(t.senastForsokAt, iso(T0));
+  assert.equal(await kollaOchKor(T0 + 2 * H), false);
+  lage = "vanlig";
+  assert.equal(await kollaOchKor(T0 + 6 * H), true);
+  assert.equal((await lasTillstand()).senastKlartAt, iso(T0 + 6 * H));
+});
+
+test("kollaOchKor: utloggad kastar inte vidare, bokför försöket och försöker igen om 6 h", async () => {
+  tillstand({});
+  lage = "utloggad";
+  assert.equal(await kollaOchKor(T0), true);
+  assert.deepEqual(await lasTillstand(), { senastKlartAt: null, senastForsokAt: iso(T0) });
+  assert.equal(klick.length, 0);
+});
+
+test("kollaOchKor: pausat räknas inte som försök — körs inom en timme efter att pausen hävts", async () => {
+  tillstand({});
+  await store.writeSettings({ marketplacePaused: true }, null);
+  assert.equal(await kollaOchKor(T0), false);
+  assert.equal(besok, 0);
+  await store.writeSettings({ marketplacePaused: false }, null);
+  assert.equal(await kollaOchKor(T0 + 1 * H), true);
+  assert.equal(klick.length, 3);
 });
