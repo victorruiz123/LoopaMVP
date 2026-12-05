@@ -58,6 +58,7 @@ import { startBlocketVakt } from "./integrations/blocket/vakt.js";
 import { startBlocketSvar } from "./integrations/blocket/svar.js";
 import { hanteraBlocketSvar } from "./integrations/blocket/svarGodkann.js";
 import { hanteraFacebookSvar, startFacebookSvar } from "./integrations/facebook/svar.js";
+import { startFacebookFornya } from "./integrations/facebook/fornya.js";
 import { startRobotHalsa } from "./robotHalsa.js";
 import { startKanalStatistik, statistikFor } from "./kanalStatistik.js";
 import { onListingLive, startFacebookWorkers } from "./integrations/facebook/queue.js";
@@ -3605,6 +3606,8 @@ startBlocketVakt();
 startBlocketSvar();
 // Samma förslagsrobot för Facebook Marketplace (integrations/facebook/svar.ts). Av tills FACEBOOK_SVAR=forslag.
 startFacebookSvar();
+// Förnyar allt under "Att förnya" på Marketplace (integrations/facebook/fornya.ts). Av tills FACEBOOK_FORNYA=pa.
+startFacebookFornya();
 
 // Robotarnas dagliga hälsokontroll: Blocket, Tradera och Facebook klockan sju, med rapport i panelen
 // och brev till adminadresserna när något inte är grönt. Se robotHalsa.ts.
