@@ -138,11 +138,13 @@ const OFF_TOPIC = /surf|\bski\b|skidor|skid[åa]k|skibum|säsongare|crypto|krypt
 const GENERAL_OK = /k[öo]p|s[äa]lj|bortsk[äa]nk|loppis|anslagstavla|marketplace|second\s*hand|begagna/i;
 
 export function topicMismatch(group: Pick<FacebookGroup, "name" | "category">): string | null {
-  if (group.category === "FURNITURE_BUY_SELL") return null;
+  // NAMNET FÖRST, oavsett kategori. Valideringen klassar om ur Om-texten, och 2026-12-07 blev
+  // "Santa Teresa Surfboards (Buy & Sell)" en FURNITURE_BUY_SELL — möbelgrupper släpptes förr igenom direkt.
   const off = group.name.match(OFF_TOPIC);
   if (off) return `gruppen handlar om något annat än möbler ("${off[0].trim()}" i namnet)`;
   if (/bortsk[äa]nk|ge\s+bort|gratis/i.test(group.name) && !/k[öo]p|s[äa]lj|byt|marketplace|loppis/i.test(group.name))
     return "gruppen är för saker som skänks bort, inte för försäljning";
+  if (group.category === "FURNITURE_BUY_SELL") return null;
   if (group.category === "OTHER") return "gruppen handlar inte om möbler eller köp/sälj (kategori OTHER)";
   if (group.category === "GENERAL" && !GENERAL_OK.test(group.name)) return "allmän grupp utan köp/sälj i namnet";
   return null;

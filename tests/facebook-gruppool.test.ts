@@ -230,3 +230,9 @@ test("runnableGroupPosts: i torrkörning släpps allt i köordning — inget pub
   const queued = [q("LP-1", "g1", "a"), q("LP-2", "g1", "b")];
   assert.equal(runnableGroupPosts(queued, groups, new Map(), { defaultCooldownHours: 24, now: NU, dryRun: true }).length, 2);
 });
+
+test("topicMismatch: namnet vinner även när valideringen klassat gruppen som möbelgrupp (2026-12-07)", () => {
+  for (const n of ["Santa Teresa Surfboards (Buy & Sell)", "Restaurangbranschen köp & sälj Sverige", "Bostad Sökes / Säljes / Bytes / Köpes / uthyres", "Topptur Köp Och Sälj", "Husbilsprylar Köp & Sälj samt tips", "Högtalar_Ljud köp/Sälj.", "BORTSKÄNKES Sundbyberg", "Bortskänkes i Norrort ♻️"])
+    assert.notEqual(amne(n, "FURNITURE_BUY_SELL"), null, n);
+  assert.equal(amne("Köp och Sälj Heminredning i Norrort. Inga regler", "FURNITURE_BUY_SELL"), null);
+});
