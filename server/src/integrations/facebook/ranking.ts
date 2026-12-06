@@ -39,7 +39,7 @@ export const STOCKHOLM_PLACES: readonly string[] = [
 ];
 
 /** Andra svenska städer: en grupp för dem är fel geografi, hur relevant den än låter. */
-const OTHER_CITIES = /g[öo]teborg|malm[öo]|uppsala|link[öo]ping|[öo]rebro|v[äa]ster[åa]s|helsingborg|norrk[öo]ping|j[öo]nk[öo]ping|ume[åa]|lund|bor[åa]s|g[äa]vle|eskilstuna|karlstad|halmstad|sundsvall|lule[åa]|trollh[äa]ttan|[öo]stersund|v[äa]xj[öo]|kalmar|falun|skellefte[åa]|kristianstad|karlskrona|sk[öo]vde|uddevalla|varberg|nyk[öo]ping|visby/i;
+const OTHER_CITIES = /g[öo]teborg|malm[öo]|uppsala|link[öo]ping|[öo]rebro|v[äa]ster[åa]s|helsingborg|norrk[öo]ping|j[öo]nk[öo]ping|ume[åa]|lund|bor[åa]s|g[äa]vle|eskilstuna|karlstad|halmstad|sundsvall|lule[åa]|trollh[äa]ttan|[öo]stersund|v[äa]xj[öo]|kalmar|falun|skellefte[åa]|kristianstad|karlskrona|sk[öo]vde|uddevalla|varberg|nyk[öo]ping|visby|j[äa]mtland|v[äa]stmanland|dalarna|v[äa]rmland|sk[åa]ne|halland|sm[åa]land|gotland|bohusl[äa]n|blekinge|h[äa]ssleholm|\b04\d\d\b/i;
 const NATIONAL = /hela\s+sverige|hela\s+landet|\bsverige\b|\bsweden\b|riks/i;
 
 // ---------------------------------------------------------------------------

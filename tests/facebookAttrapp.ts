@@ -23,6 +23,8 @@ export interface AttrappGrupp {
   member: boolean;
   composer: "post" | "listing" | "none";
   joinResult: "member" | "pending" | "questions" | "blocked";
+  /** Skrivrutan dyker upp så här många ms efter resten av sidan, som på riktiga Facebook (uppmätt 2026-12-06). */
+  composerDelayMs?: number;
 }
 
 export interface FbAttrappLage {
@@ -384,7 +386,11 @@ if (sell) sell.addEventListener("click", () => {
   });
 });
 </script>`;
-      return html(sida(g.name, `<div role="main">${header}${membership}<div role="button" aria-label="Dela grupp">Dela</div>${composer}${feed}</div>`, script));
+      const senare = g.composerDelayMs
+        ? `<script>setTimeout(() => document.getElementById("senare-ruta").outerHTML = ${JSON.stringify(composer)}, ${g.composerDelayMs});</script>`
+        : "";
+      const ruta = g.composerDelayMs ? `<div id="senare-ruta"></div>` : composer;
+      return html(sida(g.name, `<div role="main">${header}${membership}<div role="button" aria-label="Dela grupp">Dela</div>${ruta}${feed}</div>${senare}`, script));
     }
 
     // ── Marketplace (markupen följer den RIKTIGA ytan, avläst 2026-09-25) ──

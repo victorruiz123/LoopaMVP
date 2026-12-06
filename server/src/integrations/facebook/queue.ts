@@ -34,7 +34,7 @@ import { applySnapshot, inspectGroup, runDiscovery, syncOwnMemberships, validate
 import { recheckMemberships, runAutoJoin } from "./joining.js";
 import { facebookListingFor, groupListingSnapshot, groupSnapshot, marketplaceSnapshot } from "./mapping.js";
 import { driveMarketplaceForm } from "./marketplace.js";
-import { computePostEligibility, selectGroupsForListing, type ListingProfile, type SelectionResult } from "./membership.js";
+import { computePostEligibility, distributionTargets, selectGroupsForListing, type ListingProfile, type SelectionResult } from "./membership.js";
 import { driveGroupPost } from "./publisher.js";
 import { rulesStale } from "./rules.js";
 import { lastKnownSession, recordInterrupt, withFacebookBrowser } from "./session.js";
@@ -230,6 +230,38 @@ export async function sweepLiveListings(): Promise<{ examined: number; enqueued:
     if (result && (result.marketplace === "created" || result.groupsCreated > 0)) enqueued += 1;
   }
   return { examined, enqueued };
+}
+
+// ---------------------------------------------------------------------------
+// Gruppoolen: målet minst FACEBOOK_MIN_GROUPS_PER_LISTING (20) grupper per annons
+// ---------------------------------------------------------------------------
+
+/**
+ * Läser regler och skrivruta för kontots medlemsgrupper som saknar det (eller där det blivit gammalt),
+ * upp till memberValidationsPerRun per varv. En medlemsgrupp blir postbar först när reglerna lästs —
+ * det här är det som växer poolen. Jämför sedan poolen med målet och varnar i loggen när den är för liten.
+ * Står still när grupp-publiceringen är av eller pausad: då finns ingen anledning att läsa reglerna.
+ */
+export async function validateMemberGroups(): Promise<{ validated: number; pool: number; goal: number } | null> {
+  const settings = await readSettings();
+  if (!facebookGroupPublishingEnabled() || settings.groupPublishingPaused) return null;
+  const limits = facebookLimits();
+  const r = limits.memberValidationsPerRun > 0 ? await validateGroups({ onlyMembers: true, max: limits.memberValidationsPerRun }) : { validated: [] };
+  const groups = await allGroups();
+  const pool = distributionTargets(groups, Number.MAX_SAFE_INTEGER).length;
+  const goal = limits.minGroupsPerListing;
+  const unvalidated = groups.filter((g) => g.membershipStatus === "MEMBER" && !g.lastValidatedAt).length;
+  await logEvent({
+    worker: "membership-watch",
+    level: pool >= goal ? "ok" : "warning",
+    action: pool >= goal ? "GRUPPOOL" : "FÖR FÅ GRUPPER",
+    target: null,
+    detail:
+      `${pool} postbara grupper, målet är minst ${goal} per annons. ${r.validated.length} medlemsgrupper validerades nu` +
+      (unvalidated ? `, ${unvalidated} återstår.` : ".") +
+      (pool < goal && !unvalidated ? " Alla medlemsgrupper är lästa — fler grupper behöver gås med i." : ""),
+  });
+  return { validated: r.validated.length, pool, goal };
 }
 
 // ---------------------------------------------------------------------------
@@ -596,6 +628,7 @@ export function startFacebookWorkers(): void {
   const watch = safe("medlemsvakt", async () => {
     await syncOwnMemberships();
     await recheckMemberships();
+    await validateMemberGroups();
   });
   const discover = safe("upptäckt", async () => {
     if (!facebookAutoDiscover()) return;

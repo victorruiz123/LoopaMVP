@@ -120,10 +120,38 @@ export function computeJoinEligibility(
  * i köp/sälj-grupper — stött sedan 2026-09-26, se publisher.ts). Bara en grupp helt utan ruta för
  * medlemmar är opostbar.
  */
+/**
+ * Handlar gruppen om något möbler hör hemma i? Före 2026-12-07 validerades nästan inga medlemsgrupper,
+ * så frågan kom aldrig upp. Nu läses alla — och kontot är också medlem i krypto-, aktie-, surf-, skid-,
+ * föräldra- och bostadsgrupper. En möbelannons där är spam: den tas bort och kan spärra kontot.
+ *
+ *   - möbelgrupp (FURNITURE_BUY_SELL)                   -> ja
+ *   - tydligt annat ämne i namnet (surf, krypto, bostad) -> nej, oavsett kategori
+ *   - OTHER                                              -> nej
+ *   - GENERAL                                            -> bara när namnet säger köp/sälj, loppis,
+ *                                                           anslagstavla eller marketplace
+ *   - LOCAL_BUY_SELL, SECONDHAND, BRAND_COMMUNITY        -> ja (märket prövas per annons i urvalet)
+ *
+ * Returnerar skälet till ett nej, annars null. Ren logik, testas.
+ */
+const OFF_TOPIC = /surf|\bski\b|skidor|skid[åa]k|skibum|säsongare|crypto|krypto|memecoin|meme\s*coin|solana|bitcoin|aktie|fonder|\bppm\b|wallstreet|trading|lägenhet|bostad|hyra\s|uthyrning|flytthjälp|flyttstäd|restaurang|jobb|lediga\s+tjänster|bil(ar)?\s+(köp|sälj)|båt|motorcykel|\bmc\b|dator|mobil|(?<!inga\s)kläder|barnkläder|\bhund(ar)?\b|\bkatt(er)?\b|\bhäst(ar)?\b|husbil|husvagn|högtalar|hifi|topptur|\bljud/i;
+const GENERAL_OK = /k[öo]p|s[äa]lj|bortsk[äa]nk|loppis|anslagstavla|marketplace|second\s*hand|begagna/i;
+
+export function topicMismatch(group: Pick<FacebookGroup, "name" | "category">): string | null {
+  if (group.category === "FURNITURE_BUY_SELL") return null;
+  const off = group.name.match(OFF_TOPIC);
+  if (off) return `gruppen handlar om något annat än möbler ("${off[0].trim()}" i namnet)`;
+  if (group.category === "OTHER") return "gruppen handlar inte om möbler eller köp/sälj (kategori OTHER)";
+  if (group.category === "GENERAL" && !GENERAL_OK.test(group.name)) return "allmän grupp utan köp/sälj i namnet";
+  return null;
+}
+
 export function computePostEligibility(
-  group: Pick<FacebookGroup, "membershipStatus" | "adsStatus" | "composerKind" | "rulesLastCheckedAt">,
+  group: Pick<FacebookGroup, "membershipStatus" | "adsStatus" | "composerKind" | "rulesLastCheckedAt"> & Partial<Pick<FacebookGroup, "name" | "category">>,
 ): Eligibility {
   const reasons: string[] = [];
+  const topic = group.name && group.category ? topicMismatch({ name: group.name, category: group.category }) : null;
+  if (topic) reasons.push(topic);
   if (group.membershipStatus !== "MEMBER") reasons.push(`inte medlem (${group.membershipStatus})`);
   if (!adsStatusAllowsPosting(group.adsStatus)) reasons.push(`reglerna är ${group.adsStatus}`);
   if (group.composerKind === "none") reasons.push("ingen skrivruta för medlemmar");

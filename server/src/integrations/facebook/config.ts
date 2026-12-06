@@ -145,6 +145,13 @@ export interface FacebookLimits {
   publishTickSeconds: number;
   /** Så många sökfrågor per upptäcktsvarv. Resten tas nästa varv. */
   discoveryQueriesPerRun: number;
+  /**
+   * Målet: varje annons ute i minst så här många grupper. Inget tak — det är maxGroupsPerListing — utan
+   * det medlemsvakten jämför poolen med och varnar för när den är för liten.
+   */
+  minGroupsPerListing: number;
+  /** Så många medlemsgrupper medlemsvakten läser regler och skrivruta för per varv (två sidladdningar var). */
+  memberValidationsPerRun: number;
 }
 
 export function facebookLimits(): FacebookLimits {
@@ -162,6 +169,8 @@ export function facebookLimits(): FacebookLimits {
     membershipCheckMinutes: tal("FACEBOOK_MEMBERSHIP_CHECK_MINUTES", 360),
     publishTickSeconds: tal("FACEBOOK_PUBLISH_TICK_SECONDS", 60),
     discoveryQueriesPerRun: tal("FACEBOOK_DISCOVERY_QUERIES_PER_RUN", 8),
+    minGroupsPerListing: tal("FACEBOOK_MIN_GROUPS_PER_LISTING", 20),
+    memberValidationsPerRun: tal("FACEBOOK_MEMBER_VALIDATIONS_PER_RUN", 20),
   };
 }
 

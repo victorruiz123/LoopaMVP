@@ -113,6 +113,23 @@ test("valideringen läser regler, skrivruta och medlemskap ur gruppsidan — och
   }
 });
 
+test("valideringen väntar in en skrivruta som laddas sent — medlemsgruppen blir inte 'none' (2026-12-06)", async () => {
+  const attrapp = await startaFbAttrapp();
+  process.env.FACEBOOK_BASE_URL = attrapp.bas;
+  attrapp.groups["444"].member = true;
+  attrapp.groups["444"].composerDelayMs = 3_000;
+  for (const g of await store.allGroups()) await store.updateGroup(g.id, (x) => ({ ...x, canonicalUrl: `${attrapp.bas}/groups/${x.id}/` }));
+  try {
+    const r = await validateGroups({ groupIds: ["444"] });
+    assert.deepEqual(r.validated, ["444"]);
+    const g = (await store.getGroup("444"))!;
+    assert.equal(g.membershipStatus, "MEMBER");
+    assert.equal(g.composerKind, "listing", "rutan kom efter 3 s och ska ändå ha setts");
+  } finally {
+    await attrapp.stang();
+  }
+});
+
 test("ansökan: ett klick, MEMBER direkt, och aldrig ett klick till", async () => {
   const attrapp = await startaFbAttrapp();
   process.env.FACEBOOK_BASE_URL = attrapp.bas;

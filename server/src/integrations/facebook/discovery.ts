@@ -354,6 +354,16 @@ export async function inspectGroup(page: Page, url: string): Promise<GroupSnapsh
   else if (TEXT.pending.test(header) || (await page.locator(FB.pendingIndicator).count()) > 0) membership = "PENDING_APPROVAL";
   else if (TEXT.notMember.test(header) || (await page.locator(FB.joinButton).count()) > 0) membership = "NOT_MEMBER";
 
+  // Skrivrutan laddas EFTER resten av gruppsidan. Räknades den direkt blev svaret ibland "none" i grupper
+  // där roboten publicerat dagen innan (Köp och Sälj Heminredning i Norrort, 2026-12-06) — och gruppen
+  // föll ur poolen. Som medlem: vänta in den en stund innan "ingen skrivruta" sägs.
+  if (membership === "MEMBER") {
+    await page
+      .locator(`${FB.composerPost}, ${FB.composerListing}`)
+      .first()
+      .waitFor({ state: "attached", timeout: 8_000 })
+      .catch(() => undefined);
+  }
   const hasPost = (await page.locator(FB.composerPost).count()) > 0;
   const hasListing = (await page.locator(FB.composerListing).count()) > 0;
   const composerKind: ComposerKind = hasPost ? "post" : hasListing ? "listing" : "none";
@@ -451,17 +461,34 @@ export interface ValidationRunResult {
 }
 
 /**
- * Öppnar gruppsidorna för de grupper som saknar validering, eller vars regler blivit gamla, bäst
- * rangordnade först. `max` grupper per varv — varje grupp är två sidladdningar.
+ * Vilka grupper som valideras härnäst: de som saknar validering eller vars regler blivit gamla.
+ * MEDLEMSGRUPPERNA FÖRST — bara där kan vi publicera, och en medlemsgrupp utan lästa regler är en
+ * grupp vi aldrig postar i. Före 2026-12-07 sorterades alla 1 588 kända grupper bara på relevans, och
+ * 116 av kontots 122 medlemsgrupper hade aldrig validerats: varje annons kom ut i högst 3 grupper.
+ * Ren logik, testas.
  */
-export async function validateGroups(opts: { max?: number; groupIds?: string[]; staleHours?: number } = {}): Promise<ValidationRunResult> {
+export function validationOrder(groups: FacebookGroup[], opts: { now: number; staleMs: number; onlyMembers?: boolean }): FacebookGroup[] {
+  const member = (g: FacebookGroup) => (g.membershipStatus === "MEMBER" ? 0 : 1);
+  const never = (g: FacebookGroup) => (g.lastValidatedAt ? 1 : 0);
+  return groups
+    .filter((g) => !opts.onlyMembers || g.membershipStatus === "MEMBER")
+    .filter((g) => !g.lastValidatedAt || opts.now - Date.parse(g.lastValidatedAt) > opts.staleMs)
+    .sort((a, b) => member(a) - member(b) || never(a) - never(b) || compareGroups(a, b));
+}
+
+/**
+ * Öppnar gruppsidorna för de grupper som saknar validering, eller vars regler blivit gamla, i
+ * `validationOrder`. `max` grupper per varv — varje grupp är två sidladdningar. `onlyMembers` för
+ * medlemsvakten: bara grupper kontot redan är med i.
+ */
+export async function validateGroups(opts: { max?: number; groupIds?: string[]; staleHours?: number; onlyMembers?: boolean } = {}): Promise<ValidationRunResult> {
   const limits = facebookLimits();
   const staleMs = (opts.staleHours ?? limits.rulesMaxAgeHours) * 3_600_000;
   const now = Date.now();
   const groups = await allGroups();
   const candidates = (opts.groupIds
     ? groups.filter((g) => opts.groupIds!.includes(g.id))
-    : groups.filter((g) => !g.lastValidatedAt || now - Date.parse(g.lastValidatedAt) > staleMs).sort(compareGroups)
+    : validationOrder(groups, { now, staleMs, onlyMembers: opts.onlyMembers })
   ).slice(0, opts.max ?? 6);
 
   const result: ValidationRunResult = { validated: [], gone: [], stoppedBy: null };
