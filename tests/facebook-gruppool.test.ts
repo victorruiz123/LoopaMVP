@@ -18,7 +18,7 @@ process.on("exit", () => rmSync(process.env.FACEBOOK_DATA_DIR!, { recursive: tru
 
 const { newGroup } = await import("../server/src/integrations/facebook/groups.js");
 const { validationOrder } = await import("../server/src/integrations/facebook/discovery.js");
-const { topicMismatch, computePostEligibility, selectGroupsForListing } = await import("../server/src/integrations/facebook/membership.js");
+const { topicMismatch, computePostEligibility, selectGroupsForListing, runnableGroupPosts, vintageMismatch, otherBrandGroup } = await import("../server/src/integrations/facebook/membership.js");
 const { detectGeography } = await import("../server/src/integrations/facebook/ranking.js");
 const { facebookLimits } = await import("../server/src/integrations/facebook/config.js");
 const store = await import("../server/src/integrations/facebook/store.js");
@@ -147,4 +147,86 @@ test("validateMemberGroups: står still när grupp-publiceringen är pausad", as
   await store.writeSettings({ groupPublishingPaused: true }, null);
   assert.equal(await validateMemberGroups(), null);
   await store.writeSettings({ groupPublishingPaused: false }, null);
+});
+
+// ─── Bara relevanta grupper ──────────────────────────────────────────────────────────────────────
+
+test("bortskänkesgrupper får inga försäljningsannonser — köp/sälj-grupper som också skänker får", () => {
+  for (const n of ["BORTSKÄNKES Sundbyberg", "Bortskänkes i Norrort ♻️", "Bortskänkes i Stockholm", "Ge bort möbler Södermalm"]) assert.match(amne(n, "LOCAL_BUY_SELL") ?? "", /skänks bort/, n);
+  for (const n of ["Köp/Sälj/Bytes/Bortskänkes Sundbyberg", "Säljes Köpes Bytes Bortskänkes i STOCKHOLM", "Vasastan Byt, ge bort, köp och sälj."]) assert.equal(amne(n, "LOCAL_BUY_SELL"), null, n);
+});
+
+test("vintagegrupper bara för vintagemöbler", () => {
+  const modern = { brand: "Bellus", text: "Bellus Infinity 4-sits soffa i ljusbeige, modern design" };
+  const retro = { brand: null, text: "Teakbyrå från 60-talet" };
+  const klassiker = { brand: "String", text: "String hylla i vitt" };
+  for (const n of ["Antikt & Design Stockholm", "Retro Marknaden Stockholm", "50-60 tals möbler säljes", "Antika/vintagesaker om minst 50 år. köpes, säljes.", "♡ Retro & Vintage ♡ - Köp & sälj"]) {
+    assert.equal(vintageMismatch(n, modern), true, `modern soffa i ${n}`);
+    assert.equal(vintageMismatch(n, retro), false, `teakbyrå i ${n}`);
+    assert.equal(vintageMismatch(n, klassiker), false, `String i ${n}`);
+  }
+  assert.equal(vintageMismatch("Köp & Sälj Stockholm", modern), false, "vanlig grupp tar allt");
+  assert.equal(vintageMismatch("Loppis Stockholm/Söderort", modern), false, "loppis är inte vintage");
+});
+
+test("märkesgrupper bara för sitt märke — även när kategorin inte säger märke", () => {
+  assert.equal(otherBrandGroup("IkeaFyndet - SÖK - Sälj - Skänk", "LOCAL_BUY_SELL", "Bellus"), true);
+  assert.equal(otherBrandGroup("IkeaFyndet - SÖK - Sälj - Skänk", "LOCAL_BUY_SELL", "IKEA"), false);
+  assert.equal(otherBrandGroup("IKEA köp och sälj sverige", "BRAND_COMMUNITY", null), true);
+  assert.equal(otherBrandGroup("SWEEF möbler | köp och sälj Stockholm", "BRAND_COMMUNITY", "Sweef"), false);
+  assert.equal(otherBrandGroup("Köp & Sälj Stockholm", "LOCAL_BUY_SELL", "Bellus"), false);
+  assert.equal(otherBrandGroup("Möbler i Stockholm", "FURNITURE_BUY_SELL", null), false);
+});
+
+test("urvalet: en modern soffa hamnar inte i vintage-, märkes- eller bortskänkesgrupper", () => {
+  const grupper = [
+    postbar("vanlig", "Köp & Sälj Stockholm"),
+    postbar("retro", "Retro Marknaden Stockholm"),
+    postbar("ikea", "IkeaFyndet - SÖK - Sälj - Skänk"),
+    { ...postbar("skank", "Bortskänkes i Stockholm"), ...{} },
+  ];
+  // bortskänkesgruppen blir aldrig postbar när reglerna räknas om
+  grupper[3] = { ...grupper[3], postEligible: computePostEligibility(grupper[3]).eligible, enabledForDistribution: computePostEligibility(grupper[3]).eligible };
+  const r = selectGroupsForListing(grupper, { categorySlug: "soffa", brand: "Bellus", location: "Stockholm", text: "Bellus Infinity soffa" }, { max: 50, defaultCooldownHours: 24 });
+  assert.deepEqual(r.selected.map((x) => x.group.id), ["vanlig"]);
+});
+
+// ─── Kön: pausen per grupp när inlägget körs, nya uppladdningar först ──────────────────────────
+
+const q = (listingId: string, groupId: string, queuedAt: string) => ({ listingId, groupId, queuedAt });
+
+test("runnableGroupPosts: nio annonser köade mot samma grupp — bara en släpps", () => {
+  const queued = Array.from({ length: 9 }, (_, i) => q(`LP-${i}`, "g1", `2026-12-07T10:0${i}:00Z`));
+  const r = runnableGroupPosts(queued, new Map([["g1", { lastPostedAt: null, postCooldownHours: null }]]), new Map(), { defaultCooldownHours: 24, now: NU });
+  assert.equal(r.length, 1);
+});
+
+test("runnableGroupPosts: grupp som fått ett inlägg för mindre än 24 h sedan hoppas över, efter 24 h släpps den", () => {
+  const groups = new Map([["g1", { lastPostedAt: new Date(NU - 23 * H).toISOString(), postCooldownHours: null }]]);
+  assert.equal(runnableGroupPosts([q("LP-1", "g1", "2026-12-07T10:00:00Z")], groups, new Map(), { defaultCooldownHours: 24, now: NU }).length, 0);
+  assert.equal(runnableGroupPosts([q("LP-1", "g1", "2026-12-07T10:00:00Z")], groups, new Map(), { defaultCooldownHours: 24, now: NU + 2 * H }).length, 1);
+});
+
+test("runnableGroupPosts: gruppens egen regel (en gång i veckan) vinner över förvalet", () => {
+  const groups = new Map([["g1", { lastPostedAt: new Date(NU - 48 * H).toISOString(), postCooldownHours: 168 }]]);
+  assert.equal(runnableGroupPosts([q("LP-1", "g1", "x")], groups, new Map(), { defaultCooldownHours: 24, now: NU }).length, 0);
+});
+
+test("runnableGroupPosts: en ny uppladdning (0 grupper ute) går före äldre annonsers påfyllnad", () => {
+  const queued = [q("LP-GAMMAL", "g1", "2026-12-01T10:00:00Z"), q("LP-GAMMAL", "g2", "2026-12-01T10:00:00Z"), q("LP-NY", "g1", "2026-12-07T11:00:00Z"), q("LP-NY", "g2", "2026-12-07T11:00:00Z")];
+  const groups = new Map([["g1", { lastPostedAt: null, postCooldownHours: null }], ["g2", { lastPostedAt: null, postCooldownHours: null }]]);
+  const r = runnableGroupPosts(queued, groups, new Map([["LP-GAMMAL", 12]]), { defaultCooldownHours: 24, now: NU });
+  assert.deepEqual(r.map((x) => `${x.listingId}/${x.groupId}`), ["LP-NY/g1", "LP-NY/g2"]);
+});
+
+test("en ny uppladdning med 21 grupper: alla 21 släpps i samma varv när grupperna är lediga", () => {
+  const groups = new Map(Array.from({ length: 21 }, (_, i) => [`g${i}`, { lastPostedAt: null, postCooldownHours: null }] as const));
+  const queued = Array.from({ length: 21 }, (_, i) => q("LP-NY", `g${i}`, "2026-12-07T11:00:00Z"));
+  assert.equal(runnableGroupPosts(queued, groups, new Map(), { defaultCooldownHours: 24, now: NU }).length, 21);
+});
+
+test("runnableGroupPosts: i torrkörning släpps allt i köordning — inget publiceras ändå", () => {
+  const groups = new Map([["g1", { lastPostedAt: new Date(NU - 1 * H).toISOString(), postCooldownHours: null }]]);
+  const queued = [q("LP-1", "g1", "a"), q("LP-2", "g1", "b")];
+  assert.equal(runnableGroupPosts(queued, groups, new Map(), { defaultCooldownHours: 24, now: NU, dryRun: true }).length, 2);
 });

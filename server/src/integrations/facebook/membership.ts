@@ -11,7 +11,7 @@
  */
 
 import type { FacebookLimits } from "./config.js";
-import { detectGeography } from "./ranking.js";
+import { brandInGroupName, detectGeography } from "./ranking.js";
 import { adsStatusAllowsPosting, joinBlockedBy } from "./rules.js";
 import type { FacebookGroup, FacebookSettings, MembershipStatus } from "./types.js";
 
@@ -141,6 +141,8 @@ export function topicMismatch(group: Pick<FacebookGroup, "name" | "category">): 
   if (group.category === "FURNITURE_BUY_SELL") return null;
   const off = group.name.match(OFF_TOPIC);
   if (off) return `gruppen handlar om något annat än möbler ("${off[0].trim()}" i namnet)`;
+  if (/bortsk[äa]nk|ge\s+bort|gratis/i.test(group.name) && !/k[öo]p|s[äa]lj|byt|marketplace|loppis/i.test(group.name))
+    return "gruppen är för saker som skänks bort, inte för försäljning";
   if (group.category === "OTHER") return "gruppen handlar inte om möbler eller köp/sälj (kategori OTHER)";
   if (group.category === "GENERAL" && !GENERAL_OK.test(group.name)) return "allmän grupp utan köp/sälj i namnet";
   return null;
@@ -194,6 +196,28 @@ export interface ListingProfile {
   brand: string | null;
   /** Regionen på varan, t.ex. "Stockholm". */
   location: string;
+  /** Rubrik, modell, material och beskrivning i ett — för att se om möbeln är vintage. Tom när okänd. */
+  text?: string;
+}
+
+/** Grupper bara för gamla saker: antikt, vintage, retro, "50-60-tals", "minst 50 år". */
+const VINTAGE_GROUP = /antik|vintage|retro|\b[1-9]0[- ]?(och\s+|[-–/]\s*)?([1-9]0[- ]?)?tal|minst\s+\d+\s+år/i;
+/** Det som gör en möbel till vintage i texten, eller ett klassiskt formgivarmärke. */
+const VINTAGE_ITEM = /vintage|retro|antik|\b[1-9]0[- ]?tal|1[89]\d\d|teak|jakaranda|jacaranda|palisander|gustaviansk|allmoge|art\s+deco|mid[- ]?century|carl\s+malmsten|bruno\s+mathsson|svenskt\s+tenn|string|swedese|\bdux\b|fritz\s+hansen|josef\s+frank|alvar\s+aalto|arne\s+jacobsen|hans\s+wegner|g[äa]rsn[äa]s|stolab/i;
+
+/** Märkesgrupp ("IkeaFyndet") för ett annat märke än möbelns? Ren logik, testas. */
+export function otherBrandGroup(groupName: string, category: string, listingBrand: string | null): boolean {
+  const b = brandInGroupName(groupName);
+  if (!b && category !== "BRAND_COMMUNITY") return false;
+  if (!listingBrand) return true;
+  const lb = listingBrand.toLowerCase();
+  return b ? !lb.includes(b.split(" ")[0]) : !brandInName(listingBrand, groupName);
+}
+
+/** Vintagegrupp för en möbel som inte är vintage? Ren logik, testas. */
+export function vintageMismatch(groupName: string, listing: Pick<ListingProfile, "brand" | "text">): boolean {
+  if (!VINTAGE_GROUP.test(groupName)) return false;
+  return !VINTAGE_ITEM.test(`${listing.brand ?? ""} ${listing.text ?? ""}`);
 }
 
 export interface GroupSelection {
@@ -263,8 +287,12 @@ export function selectGroupsForListing(groups: FacebookGroup[], listing: Listing
       skipped.push({ id: g.id, name: g.name, reason: `annan stad (${geo.geography})` });
       continue;
     }
-    if (g.category === "BRAND_COMMUNITY" && !brandInName(listing.brand, g.name)) {
+    if (otherBrandGroup(g.name, g.category, listing.brand)) {
       skipped.push({ id: g.id, name: g.name, reason: "märkesgrupp för ett annat märke" });
+      continue;
+    }
+    if (vintageMismatch(g.name, listing)) {
+      skipped.push({ id: g.id, name: g.name, reason: "grupp för vintage/antikt — möbeln är inte det" });
       continue;
     }
     const cooldownHours = Math.max(g.postCooldownHours ?? 0, opts.defaultCooldownHours);
@@ -312,4 +340,42 @@ export function shouldRecheckMembership(group: FacebookGroup, intervalMinutes: n
 /** Är automatiska ansökningar på just nu? Miljön OCH panelens pausknapp måste båda säga ja. */
 export function autoJoinActive(envAutoJoin: boolean, settings: Pick<FacebookSettings, "autoJoinPaused">): boolean {
   return envAutoJoin && !settings.autoJoinPaused;
+}
+
+// ---------------------------------------------------------------------------
+// Kön: i vilken ordning köade grupp-inlägg körs
+// ---------------------------------------------------------------------------
+
+/**
+ * Ordningen för köade grupp-inlägg, och vilka som får köras NU.
+ *
+ * Pausen per grupp prövades förr bara när inlägget KÖADES. Svepet köar alla live-möbler mot alla grupper
+ * på en gång, så samma grupp kunde få en möbel per skrivpaus — nio annonser i samma grupp på några
+ * timmar. Här prövas pausen när inlägget KÖRS, och bara ett inlägg per grupp släpps per varv.
+ *
+ * Ordningen: möbeln med FÄRST grupper ute först — en ny uppladdning (noll grupper) går före de äldre
+ * annonsernas påfyllnad, så varje ny möbel kommer ut i alla sina grupper så fort grupperna tillåter.
+ * Sedan köordning. Ren logik, testas.
+ */
+export function runnableGroupPosts<P extends { listingId: string; groupId: string; queuedAt: string }>(
+  queued: P[],
+  groups: ReadonlyMap<string, Pick<FacebookGroup, "lastPostedAt" | "postCooldownHours">>,
+  publishedPerListing: ReadonlyMap<string, number>,
+  opts: { defaultCooldownHours: number; now: number; /** Torrkörning: inget publiceras, så varken paus eller en-per-grupp. */ dryRun?: boolean },
+): P[] {
+  const ordered = [...queued].sort(
+    (a, b) => (publishedPerListing.get(a.listingId) ?? 0) - (publishedPerListing.get(b.listingId) ?? 0) || a.queuedAt.localeCompare(b.queuedAt),
+  );
+  const taken = new Set<string>();
+  const out: P[] = [];
+  if (opts.dryRun) return ordered;
+  for (const p of ordered) {
+    if (taken.has(p.groupId)) continue;
+    const g = groups.get(p.groupId);
+    const cooldownHours = Math.max(g?.postCooldownHours ?? 0, opts.defaultCooldownHours);
+    if (g?.lastPostedAt && opts.now - Date.parse(g.lastPostedAt) < cooldownHours * 3_600_000) continue;
+    taken.add(p.groupId);
+    out.push(p);
+  }
+  return out;
 }

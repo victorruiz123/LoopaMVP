@@ -21,6 +21,12 @@ const FURNITURE = /m[öo]bel|m[öo]bler|inredning|soff|f[åa]t[öo]lj|\bbord\b|s
 const BUY_SELL = /k[öo]p|s[äa]lj|s[äa]ljes|k[öo]pes|byt|bortsk[äa]nk|sk[äa]nk|annons|\bbuy\b|\bsell\b|\bswap\b|\bfree\b|gratis/i;
 const SECONDHAND = /secondhand|second\s*hand|loppis|vintage|retro|[åa]terbruk|begagna|antik|kuriosa|\bthrift/i;
 const BRANDS = /\bikea\b|\bsweef\b|\bhay\b|string\s*furniture|\bmio\b|svenskt\s+tenn|\bnorrgavel\b|\bbolia\b|\bkinnarps\b|\blammhults\b|\bfogia\b|\bmuuto\b|\bfritz\s+hansen\b|\bcarl\s+malmsten\b|\bbruno\s+mathsson\b|\bstolab\b|\bg[äa]rsn[äa]s\b|\bswedese\b|\bdux\b/i;
+/** Märket i ett gruppnamn ("IkeaFyndet", "SWEEF möbler"), gemener, eller null. */
+export function brandInGroupName(name: string): string | null {
+  const m = name.match(new RegExp(BRANDS.source.replace(/\\b(ikea)\\b/i, "$1"), "i"));
+  return m ? m[0].toLowerCase().replace(/\s+/g, " ").trim() : null;
+}
+
 const NEIGHBOURHOOD = /anslagstavla|grannar|vi\s+som\s+bor|boende\s+i|community|lokalt|\bgrann/i;
 
 /**

@@ -34,7 +34,7 @@ import { applySnapshot, inspectGroup, runDiscovery, syncOwnMemberships, validate
 import { recheckMemberships, runAutoJoin } from "./joining.js";
 import { facebookListingFor, groupListingSnapshot, groupSnapshot, marketplaceSnapshot } from "./mapping.js";
 import { driveMarketplaceForm } from "./marketplace.js";
-import { computePostEligibility, distributionTargets, selectGroupsForListing, type ListingProfile, type SelectionResult } from "./membership.js";
+import { computePostEligibility, distributionTargets, runnableGroupPosts, selectGroupsForListing, type ListingProfile, type SelectionResult } from "./membership.js";
 import { driveGroupPost } from "./publisher.js";
 import { rulesStale } from "./rules.js";
 import { lastKnownSession, recordInterrupt, withFacebookBrowser } from "./session.js";
@@ -102,8 +102,18 @@ async function blockedGroupIds(): Promise<Set<string>> {
   return ids;
 }
 
-export function profileOf(l: { categorySlug: string; brand: string | null; location?: string | null; region?: string | null }): ListingProfile {
-  return { categorySlug: l.categorySlug, brand: l.brand, location: l.location || l.region || "Stockholm" };
+export function profileOf(l: {
+  categorySlug: string;
+  brand: string | null;
+  location?: string | null;
+  region?: string | null;
+  title?: string | null;
+  model?: string | null;
+  material?: string | null;
+  description?: string | null;
+}): ListingProfile {
+  const text = [l.title, l.model, l.material, l.description].filter(Boolean).join(" ");
+  return { categorySlug: l.categorySlug, brand: l.brand, location: l.location || l.region || "Stockholm", text };
 }
 
 /** Urvalet för en möbel, med lagrets grupper, panelens tak och de öppna åtgärderna. Rena regler i membership.ts. */
@@ -400,7 +410,15 @@ async function processQueueOnce(opts: { max?: number; force?: boolean }): Promis
   // ── Grupperna ──────────────────────────────────────────────────────────
   if (facebookGroupPublishingEnabled() && !settings.groupPublishingPaused) {
     const maxGroupPostsPerDay = effectiveMaxGroupPostsPerDay(settings);
-    const queued = (await allGroupPublications()).filter((p) => p.status === "QUEUED").sort((a, b) => a.queuedAt.localeCompare(b.queuedAt));
+    const all = await allGroupPublications();
+    const ute = new Map<string, number>();
+    for (const x of all) if (x.status === "PUBLISHED" || x.status === "WOULD_PUBLISH") ute.set(x.listingId, (ute.get(x.listingId) ?? 0) + 1);
+    const queued = runnableGroupPosts(
+      all.filter((p) => p.status === "QUEUED"),
+      new Map((await allGroups()).map((g) => [g.id, g])),
+      ute,
+      { defaultCooldownHours: limits.groupCooldownHours, now: Date.now(), dryRun },
+    );
     for (const p of queued) {
       if (budget <= 0) break;
       if (!dryRun && (await writesSince("group_post", sinceMidnight)) >= maxGroupPostsPerDay) {

@@ -140,7 +140,7 @@ test("distributionsmålen: medlem + postbar + påslagen, bäst först, högst ma
 test("en grupp med en olöst manuell åtgärd väljs aldrig, oavsett vilken annons åtgärden gällde", () => {
   const limits = facebookLimits();
   const a = refreshEligibility(grupp({ id: "a", name: "Köp & Sälj Huddinge och Botkyrka", membershipStatus: "MEMBER", relevanceScore: 90 }), limits);
-  const b = refreshEligibility(grupp({ id: "b", name: "Retro möbler Stockholm", membershipStatus: "MEMBER", relevanceScore: 80 }), limits);
+  const b = refreshEligibility(grupp({ id: "b", name: "Möbler köpes och säljes Stockholm", membershipStatus: "MEMBER", relevanceScore: 80 }), limits);
   const listing = { categorySlug: "mobler", brand: null, location: "Stockholm" };
 
   const utanSpärr = selectGroupsForListing([a, b], listing, { max: 3, defaultCooldownHours: 0 });
