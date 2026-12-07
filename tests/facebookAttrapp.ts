@@ -30,6 +30,8 @@ export interface AttrappGrupp {
    * (uppmätt 2026-12-07 på riktiga Facebook).
    */
   postOnlyAfterReload?: boolean;
+  /** Det nya textinlägget syns i flödet men utan /posts/-länk (uppmätt 2026-12-07 på riktiga Facebook). */
+  postWithoutLink?: boolean;
 }
 
 export interface FbAttrappLage {
@@ -275,7 +277,7 @@ export async function startaFbAttrapp(opts: FbAttrappOptions = {}): Promise<FbAt
               ? `<div role="button" id="sell">Sälj något</div>`
               : "";
       const egna = g.postOnlyAfterReload
-        ? lage.posts.filter((p) => p.groupId === id).map((p) => `<div><a href="/groups/${id}/user/9/">Loopa</a><div data-ad-preview="message">${p.text.split("\n")[0]}</div><a href="/groups/${id}/posts/9999/">Just nu</a></div>`).join("")
+        ? lage.posts.filter((p) => p.groupId === id).map((p) => `<div><a href="/groups/${id}/user/9/">Loopa</a><div data-ad-preview="message">${p.text.split("\n")[0]}</div>${g.postWithoutLink ? `<span>Just nu</span>` : `<a href="/groups/${id}/posts/9999/">Just nu</a>`}</div>`).join("")
         : "";
       const feed = `<div role="feed" id="feed">${egna}
         <div><a href="/groups/${id}/user/1001/">Anna Andersson</a><div data-ad-preview="message">Säljer ett soffbord i ek, 400 kr, Hägersten.</div><a href="/groups/${id}/posts/5001/">3 tim</a></div>
@@ -396,11 +398,14 @@ if (sell) sell.addEventListener("click", () => {
   });
 });
 </script>`;
+      // Sen skrivruta: rutan sätts in efter fördröjningen och sidans skript (klickhanterarna) körs först då,
+      // annars skulle hanterarna leta efter en ruta som inte finns än.
+      const inre = script.replace(/^\s*<script>/, "").replace(/<\/script>\s*$/, "");
       const senare = g.composerDelayMs
-        ? `<script>setTimeout(() => document.getElementById("senare-ruta").outerHTML = ${JSON.stringify(composer)}, ${g.composerDelayMs});</script>`
+        ? `<script>setTimeout(() => { document.getElementById("senare-ruta").outerHTML = ${JSON.stringify(composer)}; ${inre} }, ${g.composerDelayMs});</script>`
         : "";
       const ruta = g.composerDelayMs ? `<div id="senare-ruta"></div>` : composer;
-      return html(sida(g.name, `<div role="main">${header}${membership}<div role="button" aria-label="Dela grupp">Dela</div>${ruta}${feed}</div>${senare}`, script));
+      return html(sida(g.name, `<div role="main">${header}${membership}<div role="button" aria-label="Dela grupp">Dela</div>${ruta}${feed}</div>${senare}`, g.composerDelayMs ? "" : script));
     }
 
     // ── Marketplace (markupen följer den RIKTIGA ytan, avläst 2026-09-25) ──

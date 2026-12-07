@@ -323,6 +323,55 @@ test("skarpt läge: ett textinlägg som syns först efter omladdning verifieras 
   }
 });
 
+test("skarpt läge: ett textinlägg som syns i flödet men saknar /posts/-länk räknas som publicerat — ingen manuell åtgärd (2026-12-07)", async () => {
+  const attrapp = await startaFbAttrapp();
+  attrapp.groups["111"].member = true;
+  attrapp.groups["111"].postOnlyAfterReload = true;
+  attrapp.groups["111"].postWithoutLink = true;
+  process.env.FACEBOOK_BASE_URL = attrapp.bas;
+  process.env.FACEBOOK_DRY_RUN = "false";
+  const job = skrivJobb(JOBS);
+  const loopaId = loopaIdFor(job.id);
+  await store.updateGroup("111", (g) => ({ ...g, canonicalUrl: `${attrapp.bas}/groups/111/`, lastPostedAt: null }));
+  await store.updateGroupPublication(loopaId, "111", (c) => ({ ...c, status: "QUEUED", phase: null, facebookPostUrl: null }));
+  const fore = (await store.listManualActions()).length;
+  try {
+    await processQueue({ max: 5 });
+    const gp = await store.getGroupPublication(loopaId, "111");
+    assert.equal(gp?.status, "PUBLISHED", JSON.stringify(gp?.steps.slice(-5)));
+    assert.equal(gp?.phase, "verified");
+    assert.equal(gp?.failureReason, null, gp?.failureReason ?? "");
+    assert.equal(gp?.facebookPostUrl, null, "ingen länk fanns att läsa");
+    assert.equal((await store.listManualActions()).length, fore, "ingen ny manuell åtgärd");
+    assert.equal(attrapp.lage.posts.length, 1, "Publicera trycktes en gång");
+  } finally {
+    process.env.FACEBOOK_DRY_RUN = "true";
+    await attrapp.stang();
+  }
+});
+
+test("skarpt läge: en skrivruta som laddas sent hittas ändå — inget 'Ingen skrivruta' (2026-12-07)", async () => {
+  const attrapp = await startaFbAttrapp();
+  attrapp.groups["111"].member = true;
+  attrapp.groups["111"].postOnlyAfterReload = true;
+  attrapp.groups["111"].composerDelayMs = 3000;
+  process.env.FACEBOOK_BASE_URL = attrapp.bas;
+  process.env.FACEBOOK_DRY_RUN = "false";
+  const job = skrivJobb(JOBS);
+  const loopaId = loopaIdFor(job.id);
+  await store.updateGroup("111", (g) => ({ ...g, canonicalUrl: `${attrapp.bas}/groups/111/`, lastPostedAt: null }));
+  await store.updateGroupPublication(loopaId, "111", (c) => ({ ...c, status: "QUEUED", phase: null, facebookPostUrl: null }));
+  try {
+    const r = await processQueue({ max: 5 });
+    const gp = await store.getGroupPublication(loopaId, "111");
+    assert.equal(gp?.status, "PUBLISHED", `${JSON.stringify(r)} ${gp?.failureReason} ${JSON.stringify(gp?.steps.slice(-5))}`);
+    assert.equal(attrapp.lage.posts.length, 1);
+  } finally {
+    process.env.FACEBOOK_DRY_RUN = "true";
+    await attrapp.stang();
+  }
+});
+
 test("skarpt läge: en annons som går i granskning direkt hittas ändå via /commerce/listing/ (LP-2FJW-W00Y)", async () => {
   const attrapp = await startaFbAttrapp({ marketplaceUnderReview: true });
   process.env.FACEBOOK_BASE_URL = attrapp.bas;

@@ -57,6 +57,14 @@ export async function driveGroupPost(page: Page, input: GroupPostInput, logga: L
     return failed(null, "Kontot är inte (längre) medlem i gruppen — ingen skrivruta att använda.", observations, await screenshot(page, `gp_ej_medlem_${group.id}`));
   }
 
+  // Skrivrutan laddas EFTER resten av gruppsidan (samma sak som i inspectGroup). Utan väntan föll inlägg
+  // med "Ingen skrivruta" i grupper där nästa inlägg minuter senare gick bra (2026-12-07) — och ett FAILED
+  // stänger gruppen för den annonsen.
+  await page
+    .locator(`${FB.composerPost}, ${FB.composerListing}`)
+    .first()
+    .waitFor({ state: "attached", timeout: 10_000 })
+    .catch(() => undefined);
   if ((await page.locator(FB.composerPost).count()) > 0) return driveTextPost(page, input, logga, observations);
   if ((await page.locator(FB.composerListing).count()) > 0) return driveGroupListing(page, input, logga, observations);
 

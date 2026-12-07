@@ -571,7 +571,10 @@ async function runGroupPost(queued: GroupPublication, dryRun: boolean): Promise<
     }
     if (run.status === "PUBLISHED" || run.status === "PENDING_ADMIN_APPROVAL") {
       await recordWrite("group_post", `${p.listingId}:${p.groupId}`);
-      const verified = run.status === "PENDING_ADMIN_APPROVAL" || !!run.postUrl;
+      // Sett i flödet räcker: ett textinlägg har ofta ingen läsbar /posts/-länk direkt (2026-12-07: fyra inlägg
+      // som syntes i gruppen blev "kräver åtgärd" bara för att länken saknades). Publiceraren sätter
+      // failureReason endast när inlägget INTE kunde ses.
+      const verified = run.status === "PENDING_ADMIN_APPROVAL" || !!run.postUrl || (run.status === "PUBLISHED" && run.failureReason === null);
       await updateGroupPublication(p.listingId, p.groupId, (c) => ({ ...c, status: verified ? "PUBLISHED" : "NEEDS_MANUAL_ACTION", phase: verified ? "verified" : "publish_clicked", publishedAt: new Date().toISOString(), facebookPostUrl: run.postUrl, composer: run.composer ?? c.composer ?? null, facebookListingId: run.facebookListingId, moderation: run.moderation, contentSnapshot: run.composer === "listing" ? groupListingSnapshot(listing) : run.composer === "post" ? groupSnapshot(listing) : c.contentSnapshot, screenshot: run.screenshot, failureReason: verified ? (run.status === "PENDING_ADMIN_APPROVAL" ? "Inlägget väntar på gruppadministratörens godkännande." : null) : run.failureReason, steps: [...steps, ...obs] }));
       await updateGroup(p.groupId, (g) => ({ ...g, lastPostedAt: new Date().toISOString() }));
       if (!verified) await recordManualAction({ kind: "UNVERIFIED_WRITE", reason: run.failureReason ?? "Publicera tryckt utan verifierat inlägg.", url: group.canonicalUrl, screenshot: run.screenshot, lastCompletedStep: steps.at(-1)?.name ?? null, context: { worker: "group-post", listingId: p.listingId, groupId: p.groupId } });
