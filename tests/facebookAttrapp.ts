@@ -25,6 +25,11 @@ export interface AttrappGrupp {
   joinResult: "member" | "pending" | "questions" | "blocked";
   /** Skrivrutan dyker upp så här många ms efter resten av sidan, som på riktiga Facebook (uppmätt 2026-12-06). */
   composerDelayMs?: number;
+  /**
+   * Ett nytt textinlägg syns INTE i flödet direkt efter Publicera, bara efter en omladdning av gruppsidan
+   * (uppmätt 2026-12-07 på riktiga Facebook).
+   */
+  postOnlyAfterReload?: boolean;
 }
 
 export interface FbAttrappLage {
@@ -269,12 +274,16 @@ export async function startaFbAttrapp(opts: FbAttrappOptions = {}): Promise<FbAt
             : g.composer === "listing"
               ? `<div role="button" id="sell">Sälj något</div>`
               : "";
-      const feed = `<div role="feed" id="feed">
+      const egna = g.postOnlyAfterReload
+        ? lage.posts.filter((p) => p.groupId === id).map((p) => `<div><a href="/groups/${id}/user/9/">Loopa</a><div data-ad-preview="message">${p.text.split("\n")[0]}</div><a href="/groups/${id}/posts/9999/">Just nu</a></div>`).join("")
+        : "";
+      const feed = `<div role="feed" id="feed">${egna}
         <div><a href="/groups/${id}/user/1001/">Anna Andersson</a><div data-ad-preview="message">Säljer ett soffbord i ek, 400 kr, Hägersten.</div><a href="/groups/${id}/posts/5001/">3 tim</a></div>
         <div><a href="/groups/${id}/user/1002/">Björn Berg</a><div data-ad-preview="message">Bortskänkes: bokhylla, hämtas på Södermalm.</div><a href="/groups/${id}/posts/5002/">1 d</a></div>
       </div>`;
       const script = `<script>
 const GID = ${JSON.stringify(id)};
+const POST_ONLY_AFTER_RELOAD = ${JSON.stringify(!!g.postOnlyAfterReload)};
 const GNAME = ${JSON.stringify(g.name)};
 const GMEMBERS = ${JSON.stringify(g.members)};
 const CUR = ${JSON.stringify(opts.marketplaceCurrency ?? "kr")};
@@ -318,6 +327,7 @@ if (composer) composer.addEventListener("click", () => {
     const files = Array.from(document.getElementById("file").files || []).map((f) => f.name);
     await post("/attrapp/post/" + GID, { text, files });
     for (const d of document.querySelectorAll("[role=dialog]")) d.remove();
+    if (POST_ONLY_AFTER_RELOAD) return;
     document.getElementById("feed").insertAdjacentHTML("afterbegin", '<div><a href="/groups/' + GID + '/user/9/">Loopa</a><div data-ad-preview="message">' + text.split("\\n")[0] + '</div><a href="/groups/' + GID + '/posts/9999/">Just nu</a></div>');
   });
 });

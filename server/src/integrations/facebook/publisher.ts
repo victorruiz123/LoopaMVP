@@ -18,6 +18,7 @@ import type { Locator, Page } from "playwright";
 import { fillField, fillLocation, NON_SEK, pickCondition, priceShown, readToggle, visibleFieldErrors } from "./forms.js";
 import { groupListingCopy, groupPostCopy, marketplaceConditionCandidates, type FacebookListing } from "./mapping.js";
 import { FB, TEXT } from "./selectors.js";
+import { FacebookInterrupt } from "./checkpoint.js";
 import { assertNoInterrupt, bodyText, goto, screenshot } from "./session.js";
 import { felText, type Logga } from "./steps.js";
 import { FACEBOOK_REVIEW, listingIdFromUrl } from "./marketplace.js";
@@ -135,7 +136,17 @@ async function driveTextPost(page: Page, input: GroupPostInput, logga: Logga, ob
     return { status: "PENDING_ADMIN_APPROVAL", composer: "post", postUrl: null, facebookListingId: null, screenshot: await screenshot(page, `gp_vantar_${group.id}`), observations, failureReason: null, moderation: "ADMIN_APPROVAL" };
   }
   const probe = text.split("\n")[0]?.slice(0, 40) ?? "";
-  const found = await findInFeed(page, probe);
+  let found = await findInFeed(page, probe);
+  if (!found.visible) {
+    // Direkt efter Publicera ligger det nya inlägget ofta INTE i [role=feed] än. Efter en omladdning står
+    // det först i flödet (uppmätt 2026-12-07: tre inlägg som syntes i gruppen blev "overifierade" och
+    // spärrade sina grupper med en manuell åtgärd). Ladda om och leta en gång till innan vi ger upp.
+    await goto(page, group.canonicalUrl, `grupp ${group.id} (verifiering)`).catch((err) => {
+      if (err instanceof FacebookInterrupt) throw err; // en kontrollpunkt stoppar alltid
+    });
+    found = await findInFeed(page, probe);
+    if (found.visible) logga("Inlägget syns i gruppflödet efter omladdning", "ok", {});
+  }
   if (found.visible) {
     await input.onPhase("verified");
     logga("Inlägget syns i gruppflödet", "ok", { url: found.url });

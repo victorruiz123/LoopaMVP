@@ -299,6 +299,30 @@ test("skarpt läge mot attrappen: Publicera trycks, adressen läses, och ett and
 // /commerce/listing/<id>/ (samma mönster grupp-säljinlägget redan hade lärt sig, se
 // facebook-saljinlagg.test.ts). Innan fixen i marketplace.ts gav det NEEDS_MANUAL_ACTION trots en
 // lyckad skrivning.
+test("skarpt läge: ett textinlägg som syns först efter omladdning verifieras ändå — ingen manuell åtgärd (2026-12-07)", async () => {
+  const attrapp = await startaFbAttrapp();
+  attrapp.groups["111"].member = true;
+  attrapp.groups["111"].postOnlyAfterReload = true;
+  process.env.FACEBOOK_BASE_URL = attrapp.bas;
+  process.env.FACEBOOK_DRY_RUN = "false";
+  const job = skrivJobb(JOBS);
+  const loopaId = loopaIdFor(job.id);
+  await store.updateGroup("111", (g) => ({ ...g, canonicalUrl: `${attrapp.bas}/groups/111/`, lastPostedAt: null }));
+  await store.updateGroupPublication(loopaId, "111", (c) => ({ ...c, status: "QUEUED", phase: null, facebookPostUrl: null }));
+  try {
+    await processQueue({ max: 5 });
+    const gp = await store.getGroupPublication(loopaId, "111");
+    assert.equal(gp?.status, "PUBLISHED", JSON.stringify(gp?.steps.slice(-5)));
+    assert.equal(gp?.failureReason, null, gp?.failureReason ?? "");
+    assert.match(gp?.facebookPostUrl ?? "", /\/groups\/111\/posts\/9999/);
+    assert.ok(gp?.steps.some((s) => /efter omladdning/.test(s.name)), "hittades efter omladdningen");
+    assert.equal(attrapp.lage.posts.length, 1, "Publicera trycktes en gång");
+  } finally {
+    process.env.FACEBOOK_DRY_RUN = "true";
+    await attrapp.stang();
+  }
+});
+
 test("skarpt läge: en annons som går i granskning direkt hittas ändå via /commerce/listing/ (LP-2FJW-W00Y)", async () => {
   const attrapp = await startaFbAttrapp({ marketplaceUnderReview: true });
   process.env.FACEBOOK_BASE_URL = attrapp.bas;
