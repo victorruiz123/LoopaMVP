@@ -37,7 +37,7 @@ import { driveMarketplaceForm } from "./marketplace.js";
 import { blockingGroupIds, computePostEligibility, distributionTargets, retryableGroupPublications, runnableGroupPosts, selectGroupsForListing, type ListingProfile, type SelectionResult } from "./membership.js";
 import { driveGroupPost } from "./publisher.js";
 import { rulesStale } from "./rules.js";
-import { lastKnownSession, recordInterrupt, withFacebookBrowser } from "./session.js";
+import { facebookStopping, lastKnownSession, recordInterrupt, withFacebookBrowser } from "./session.js";
 import { stegLogg } from "./steps.js";
 import {
   allGroupPublications,
@@ -389,6 +389,7 @@ export async function processQueue(opts: { max?: number; force?: boolean } = {})
   // kan komma när som helst. Anspråket i lagret (claim*) är det som hindrar dubbletter; det här
   // hindrar att varv staplas på varandra och väntar på samma webbläsare.
   if (queueRunning) return { marketplace: [], groups: [], stoppedBy: "Ett kövarv pågår redan." };
+  if (facebookStopping()) return { marketplace: [], groups: [], stoppedBy: "Servern stängs av." };
   queueRunning = true;
   try {
     return await processQueueOnce(opts);
@@ -420,7 +421,7 @@ async function processQueueOnce(opts: { max?: number; force?: boolean }): Promis
   if (facebookMarketplaceEnabled() && !settings.marketplacePaused) {
     const queued = (await allMarketplace()).filter((p) => p.status === "QUEUED").sort((a, b) => a.queuedAt.localeCompare(b.queuedAt));
     for (const p of queued) {
-      if (budget <= 0) break;
+      if (budget <= 0 || facebookStopping()) break;
       if (!dryRun && (await writesSince("marketplace", sinceMidnight)) >= limits.maxMarketplacePerDay) {
         result.stoppedBy = `Dagsgränsen ${limits.maxMarketplacePerDay} Marketplace-annonser är nådd.`;
         break;
@@ -449,7 +450,7 @@ async function processQueueOnce(opts: { max?: number; force?: boolean }): Promis
       { defaultCooldownHours: limits.groupCooldownHours, now: Date.now(), dryRun },
     );
     for (const p of queued) {
-      if (budget <= 0) break;
+      if (budget <= 0 || facebookStopping()) break;
       if (!dryRun && (await writesSince("group_post", sinceMidnight)) >= maxGroupPostsPerDay) {
         result.stoppedBy = `Dagsgränsen ${maxGroupPostsPerDay} grupp-inlägg är nådd.`;
         break;

@@ -52,6 +52,11 @@ export async function openFacebookBrowser(opts: { headful?: boolean; allowLogged
     timezoneId: "Europe/Stockholm",
     // --no-sandbox behövs på servern (Oracle kör som en användare utan userns). Ingenting annat.
     args: process.platform === "linux" ? ["--no-sandbox"] : [],
+    // Playwright stänger annars webbläsaren själv vid SIGTERM — mitt i ett inlägg, efter Publicera
+    // (2026-12-08). Avstängningen sköts av drainFacebookBrowser: det pågående får bli klart.
+    handleSIGTERM: false,
+    handleSIGINT: false,
+    handleSIGHUP: false,
   });
   const page = context.pages()[0] ?? (await context.newPage());
   page.setDefaultTimeout(20_000);
@@ -188,6 +193,7 @@ export function browserBusy(): string | null {
  */
 export function withFacebookBrowser<T>(worker: string, fn: (browser: FacebookBrowser) => Promise<T>, opts: { headful?: boolean } = {}): Promise<T> {
   const run = async () => {
+    if (stopping) throw new Error(`Servern stängs av — ${worker} startades inte (ingenting gjordes på Facebook).`);
     busyWith = worker;
     const browser = await openFacebookBrowser(opts);
     try {
@@ -200,6 +206,35 @@ export function withFacebookBrowser<T>(worker: string, fn: (browser: FacebookBro
   const next = lane.then(run, run);
   lane = next.catch(() => undefined);
   return next;
+}
+
+// ---------------------------------------------------------------------------
+// Avstängningen: det som pågår får bli klart, inget nytt startas
+// ---------------------------------------------------------------------------
+
+let stopping = false;
+
+/** Sant när servern håller på att stängas av. Kön startar inget nytt då. */
+export function facebookStopping(): boolean {
+  return stopping;
+}
+
+/**
+ * Anropas vid SIGTERM/SIGINT. Inget nytt får webbläsaren efter detta, och det som redan kör får
+ * bli klart — ett grupp-inlägg som avbryts efter Publicera blir annars en okänd skrivning som en
+ * människa måste kontrollera (2026-12-08). Sant om spåret blev tomt inom `maxMs`.
+ */
+export async function drainFacebookBrowser(maxMs: number): Promise<boolean> {
+  stopping = true;
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), maxMs);
+  });
+  try {
+    return await Promise.race([lane.then(() => true), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // ---------------------------------------------------------------------------

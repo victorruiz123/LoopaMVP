@@ -59,6 +59,7 @@ import { startBlocketSvar } from "./integrations/blocket/svar.js";
 import { hanteraBlocketSvar } from "./integrations/blocket/svarGodkann.js";
 import { hanteraFacebookSvar, startFacebookSvar } from "./integrations/facebook/svar.js";
 import { startFacebookFornya } from "./integrations/facebook/fornya.js";
+import { browserBusy, drainFacebookBrowser } from "./integrations/facebook/session.js";
 import { startRobotHalsa } from "./robotHalsa.js";
 import { startKanalStatistik, statistikFor } from "./kanalStatistik.js";
 import { onListingLive, startFacebookWorkers } from "./integrations/facebook/queue.js";
@@ -3636,6 +3637,26 @@ void import("./statistikBrev.js").then(({ startStatistikBrev }) => startStatisti
  */
 onPublished((record) => onListingLive(record.id, record.jobId));
 startFacebookWorkers();
+
+/**
+ * Artig avstängning. En omstart (utrullning, systemctl restart, omstart av maskinen) fick förut
+ * webbläsaren att dö mitt i ett grupp-inlägg, direkt efter Publicera — en okänd skrivning som en
+ * människa fick kontrollera (2026-12-08). Nu startas inget nytt på Facebook, det som pågår får bli
+ * klart (högst 150 s; systemd väntar 180 s, se deploy/), och sedan avslutar processen själv.
+ */
+let stangerAv = false;
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  process.on(signal, () => {
+    if (stangerAv) return;
+    stangerAv = true;
+    const pagar = browserBusy();
+    console.log(`[server] ${signal}: stänger av${pagar ? ` — väntar in pågående Facebook-körning (${pagar})` : ""}`);
+    void drainFacebookBrowser(150_000).then((klar) => {
+      console.log(klar ? "[server] Facebook-spåret är tomt, avslutar." : "[server] Facebook-körningen blev inte klar på 150 s, avslutar ändå.");
+      process.exit(0);
+    });
+  });
+}
 
 /**
  * Efterlysningarna: migrering en gång, sedan sveparen.
