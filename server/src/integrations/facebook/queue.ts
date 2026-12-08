@@ -34,7 +34,7 @@ import { applySnapshot, inspectGroup, runDiscovery, syncOwnMemberships, validate
 import { recheckMemberships, runAutoJoin } from "./joining.js";
 import { facebookListingFor, groupListingSnapshot, groupSnapshot, marketplaceSnapshot } from "./mapping.js";
 import { driveMarketplaceForm } from "./marketplace.js";
-import { computePostEligibility, distributionTargets, runnableGroupPosts, selectGroupsForListing, type ListingProfile, type SelectionResult } from "./membership.js";
+import { blockingGroupIds, computePostEligibility, distributionTargets, retryableGroupPublications, runnableGroupPosts, selectGroupsForListing, type ListingProfile, type SelectionResult } from "./membership.js";
 import { driveGroupPost } from "./publisher.js";
 import { rulesStale } from "./rules.js";
 import { lastKnownSession, recordInterrupt, withFacebookBrowser } from "./session.js";
@@ -97,9 +97,7 @@ export function effectiveMaxGroupPostsPerDay(settings: FacebookSettings): number
 
 /** Grupper med en olöst manuell åtgärd. Läget där är okänt tills en människa tittat — ingenting köas dit. */
 async function blockedGroupIds(): Promise<Set<string>> {
-  const ids = new Set<string>();
-  for (const a of await listManualActions()) if (!a.resolvedAt && a.context.groupId) ids.add(a.context.groupId);
-  return ids;
+  return blockingGroupIds(await listManualActions(), Date.now());
 }
 
 export function profileOf(l: {
@@ -123,6 +121,7 @@ export async function selectForListing(profile: ListingProfile, settings?: Faceb
     max: effectiveMaxGroups(s),
     defaultCooldownHours: facebookLimits().groupCooldownHours,
     blockedGroupIds: await blockedGroupIds(),
+    cooldownAtRunTime: true,
   });
 }
 
@@ -225,6 +224,10 @@ export async function sweepLiveListings(): Promise<{ examined: number; enqueued:
     covered.set(p.listingId, set);
   }
 
+  const groupsWanted = facebookGroupPublishingEnabled() && !settings.groupPublishingPaused;
+  const dryRun = facebookDryRun();
+  const now = Date.now();
+
   let examined = 0;
   let enqueued = 0;
   for (const record of await butikStore().all()) {
@@ -234,6 +237,32 @@ export async function sweepLiveListings(): Promise<{ examined: number; enqueued:
     // Urvalet per möbel ur butikens egen projektion (i minnet) — jobbet läses från disk först när något saknas.
     const product = await productById(record.id).catch(() => null);
     const wanted = product ? (await selectForListing(profileOf(product), settings)).selected.map((x) => x.group.id) : [];
+
+    // Det som inte blev av ställs i kö igen, så att annonsen till slut når alla sina grupper.
+    if (groupsWanted) {
+      const retry = retryableGroupPublications(groupPosts.filter((p) => p.listingId === record.id), new Set(wanted), { now, dryRun });
+      for (const { pub, kind } of retry) {
+        const updated = await updateGroupPublication(pub.listingId, pub.groupId, (c) =>
+          c.status !== pub.status
+            ? c
+            : {
+                ...c,
+                status: "QUEUED",
+                phase: null,
+                attempts: 0,
+                dryRun: false,
+                failureReason: null,
+                queuedAt: new Date().toISOString(),
+                autoRetries: kind === "FAILED" ? (c.autoRetries ?? 0) + 1 : c.autoRetries,
+                steps: [...c.steps, { name: kind === "FAILED" ? `Köad igen automatiskt (försök ${(c.autoRetries ?? 0) + 1}) efter: ${c.failureReason ?? "fel"}` : "Köad igen: torrkörningen publicerade ingenting", status: "ok" as const, at: new Date().toISOString() }],
+              },
+        );
+        if (updated?.status === "QUEUED") {
+          enqueued += 1;
+          await logEvent({ worker: "queue", level: "info", action: "KÖAD IGEN", target: `${pub.listingId} → ${pub.groupId}`, detail: kind === "FAILED" ? `Efter fel utan publicering: ${pub.failureReason ?? "okänt"}` : "Torrkörning i skarpt läge — inget publicerades." });
+        }
+      }
+    }
     const complete = hasMarketplace.has(record.id) && wanted.every((id) => done.has(id));
     if (complete) continue;
     const result = await enqueueForListing(record.id, record.jobId).catch(() => null);

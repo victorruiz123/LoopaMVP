@@ -18,7 +18,7 @@ process.on("exit", () => rmSync(process.env.FACEBOOK_DATA_DIR!, { recursive: tru
 
 const { newGroup } = await import("../server/src/integrations/facebook/groups.js");
 const { validationOrder } = await import("../server/src/integrations/facebook/discovery.js");
-const { topicMismatch, computePostEligibility, selectGroupsForListing, runnableGroupPosts, vintageMismatch, otherBrandGroup } = await import("../server/src/integrations/facebook/membership.js");
+const { topicMismatch, computePostEligibility, selectGroupsForListing, runnableGroupPosts, vintageMismatch, otherBrandGroup, blockingGroupIds, retryableGroupPublications } = await import("../server/src/integrations/facebook/membership.js");
 const { detectGeography } = await import("../server/src/integrations/facebook/ranking.js");
 const { facebookLimits } = await import("../server/src/integrations/facebook/config.js");
 const store = await import("../server/src/integrations/facebook/store.js");
@@ -235,4 +235,51 @@ test("topicMismatch: namnet vinner även när valideringen klassat gruppen som m
   for (const n of ["Santa Teresa Surfboards (Buy & Sell)", "Restaurangbranschen köp & sälj Sverige", "Bostad Sökes / Säljes / Bytes / Köpes / uthyres", "Topptur Köp Och Sälj", "Husbilsprylar Köp & Sälj samt tips", "Högtalar_Ljud köp/Sälj.", "BORTSKÄNKES Sundbyberg", "Bortskänkes i Norrort ♻️"])
     assert.notEqual(amne(n, "FURNITURE_BUY_SELL"), null, n);
   assert.equal(amne("Köp och Sälj Heminredning i Norrort. Inga regler", "FURNITURE_BUY_SELL"), null);
+});
+
+// ─── att alltid nå alla grupper (2026-12-08) ───────────────────────────────
+
+test("en okänd skrivning pausar gruppen i 48 h, ett avbrott spärrar tills det lösts", () => {
+  const NU = Date.parse("2026-12-08T00:00:00Z");
+  const h = (n: number) => new Date(NU - n * 3_600_000).toISOString();
+  const ids = blockingGroupIds(
+    [
+      { kind: "UNVERIFIED_WRITE", at: h(24 * 60), resolvedAt: null, context: { groupId: "gammal" } },
+      { kind: "UNVERIFIED_WRITE", at: h(2), resolvedAt: null, context: { groupId: "farsk" } },
+      { kind: "UNVERIFIED_WRITE", at: h(2), resolvedAt: h(1), context: { groupId: "lost" } },
+      { kind: "RESTRICTED", at: h(24 * 60), resolvedAt: null, context: { groupId: "begransad" } },
+      { kind: "UNVERIFIED_WRITE", at: h(2), resolvedAt: null, context: {} },
+    ],
+    NU,
+  );
+  assert.deepEqual([...ids].sort(), ["begransad", "farsk"]);
+});
+
+test("svepningen köar om torrkörningar och fel där inget publicerades — aldrig det som kan ligga ute", () => {
+  const NU = Date.parse("2026-12-08T12:00:00Z");
+  const h = (n: number) => new Date(NU - n * 3_600_000).toISOString();
+  const bas = { phase: null as string | null, publishedAt: null as string | null, facebookPostUrl: null as string | null, updatedAt: h(10) };
+  const pubs = [
+    { ...bas, groupId: "torr", status: "WOULD_PUBLISH" },
+    { ...bas, groupId: "skrivruta", status: "FAILED" },
+    { ...bas, groupId: "nyss", status: "FAILED", updatedAt: h(1) },
+    { ...bas, groupId: "trott", status: "FAILED", autoRetries: 3 },
+    { ...bas, groupId: "borttagen", status: "FAILED", phase: "verified", publishedAt: h(20) },
+    { ...bas, groupId: "efterklick", status: "FAILED", phase: "publish_clicked" },
+    { ...bas, groupId: "atgard", status: "NEEDS_MANUAL_ACTION", phase: "publish_clicked" },
+    { ...bas, groupId: "ute", status: "PUBLISHED", phase: "verified" },
+    { ...bas, groupId: "ovald", status: "FAILED" },
+  ];
+  const wanted = new Set(pubs.map((p) => p.groupId).filter((id) => id !== "ovald"));
+  const r = retryableGroupPublications(pubs, wanted, { now: NU, dryRun: false });
+  assert.deepEqual(r.map((x) => `${x.pub.groupId}:${x.kind}`), ["torr:WOULD_PUBLISH", "skrivruta:FAILED"]);
+  assert.deepEqual(retryableGroupPublications(pubs, wanted, { now: NU, dryRun: true }), [], "torrkörning: rör ingenting");
+});
+
+test("kön köar även till grupper i paus — pausen prövas först när inlägget körs", () => {
+  const nu = new Date(NU);
+  const g = { ...postbar("p", "Köp & Sälj Stockholm"), lastPostedAt: new Date(NU - 1 * H).toISOString() };
+  const profil = { categorySlug: "soffa", brand: null, location: "Stockholm" };
+  assert.equal(selectGroupsForListing([g], profil, { max: 10, defaultCooldownHours: 24, now: nu }).selected.length, 0, "utan flaggan: pausad grupp hoppas över");
+  assert.deepEqual(selectGroupsForListing([g], profil, { max: 10, defaultCooldownHours: 24, now: nu, cooldownAtRunTime: true }).selected.map((x) => x.group.id), ["p"]);
 });

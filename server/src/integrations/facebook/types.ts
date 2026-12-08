@@ -249,6 +249,8 @@ export interface GroupPublication {
   dryRun: boolean;
   steps: PublicationStep[];
   updatedAt: string;
+  /** Hur många gånger svepningen själv ställt posten i kö igen efter ett fel där inget publicerades. */
+  autoRetries?: number;
 }
 
 export interface PublicationStep {

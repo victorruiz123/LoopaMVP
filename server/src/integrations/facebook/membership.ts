@@ -236,6 +236,11 @@ export interface SelectionOptions {
   /** Grupper med en olöst manuell åtgärd — där är läget okänt och ingenting publiceras. */
   blockedGroupIds?: ReadonlySet<string>;
   now?: Date;
+  /**
+   * Pausen prövas när inlägget KÖRS (runnableGroupPosts), inte när det köas. Kön sätter detta: annars
+   * köades en ny uppladdning bara till de få grupper som råkade vara lediga just då (2026-12-08).
+   */
+  cooldownAtRunTime?: boolean;
 }
 
 export interface SelectionResult {
@@ -298,7 +303,7 @@ export function selectGroupsForListing(groups: FacebookGroup[], listing: Listing
       continue;
     }
     const cooldownHours = Math.max(g.postCooldownHours ?? 0, opts.defaultCooldownHours);
-    if (g.lastPostedAt && now.getTime() - Date.parse(g.lastPostedAt) < cooldownHours * 3_600_000) {
+    if (!opts.cooldownAtRunTime && g.lastPostedAt && now.getTime() - Date.parse(g.lastPostedAt) < cooldownHours * 3_600_000) {
       skipped.push({ id: g.id, name: g.name, reason: `Loopa postade där för mindre än ${cooldownHours} timmar sedan` });
       continue;
     }
@@ -378,6 +383,65 @@ export function runnableGroupPosts<P extends { listingId: string; groupId: strin
     if (g?.lastPostedAt && opts.now - Date.parse(g.lastPostedAt) < cooldownHours * 3_600_000) continue;
     taken.add(p.groupId);
     out.push(p);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Att alltid nå alla grupper: det som inte blev av ställs i kö igen
+// ---------------------------------------------------------------------------
+
+/** Så länge en okänd skrivning (UNVERIFIED_WRITE) pausar HELA gruppen. Paret annons × grupp spärras av sin egen post. */
+export const UNVERIFIED_GROUP_PAUSE_HOURS = 48;
+/** Väntan efter ett fel innan svepningen provar igen, och hur många gånger den gör det. */
+export const AUTO_RETRY_AFTER_HOURS = 6;
+export const MAX_AUTO_RETRIES = 3;
+
+/**
+ * Grupper som inte ska få något nytt inlägg alls: en olöst manuell åtgärd i gruppen. Ett avbrott
+ * (kontrollpunkt, begränsning) spärrar tills en människa löst det. En okänd skrivning pausar gruppen
+ * UNVERIFIED_GROUP_PAUSE_HOURS — därefter spärrade den förut gruppen för ALLA annonser för alltid
+ * (tre av de mest relevanta möbelgrupperna stod spärrade sedan oktober–november, 2026-12-08).
+ */
+export function blockingGroupIds(
+  actions: ReadonlyArray<{ kind: string; at: string; resolvedAt: string | null; context: { groupId?: string } }>,
+  now: number,
+): Set<string> {
+  const ids = new Set<string>();
+  for (const a of actions) {
+    if (a.resolvedAt || !a.context.groupId) continue;
+    if (a.kind === "UNVERIFIED_WRITE" && now - Date.parse(a.at) >= UNVERIFIED_GROUP_PAUSE_HOURS * 3_600_000) continue;
+    ids.add(a.context.groupId);
+  }
+  return ids;
+}
+
+export type RetryKind = "WOULD_PUBLISH" | "FAILED";
+
+/**
+ * Grupp-poster som ska i kö igen för en live-annons, bara i grupper som urvalet fortfarande vill ha:
+ * - WOULD_PUBLISH från en torrkörning i skarpt läge — inget publicerades, men posten räknades som klar.
+ * - FAILED där Publicera aldrig trycktes (fas null, ingen adress, inte publicerad) — "Ingen skrivruta",
+ *   tidsgränser, utloggad profil. Efter AUTO_RETRY_AFTER_HOURS, högst MAX_AUTO_RETRIES gånger.
+ * Aldrig: PUBLISHED, NEEDS_MANUAL_ACTION, och FAILED efter Publicera (t.ex. "Borttagen på Facebook").
+ */
+export function retryableGroupPublications<
+  P extends { groupId: string; status: string; phase: string | null; publishedAt: string | null; facebookPostUrl: string | null; updatedAt: string; autoRetries?: number },
+>(pubs: P[], wantedGroupIds: ReadonlySet<string>, opts: { now: number; dryRun: boolean }): Array<{ pub: P; kind: RetryKind }> {
+  if (opts.dryRun) return [];
+  const out: Array<{ pub: P; kind: RetryKind }> = [];
+  for (const p of pubs) {
+    if (!wantedGroupIds.has(p.groupId)) continue;
+    if (p.status === "WOULD_PUBLISH") out.push({ pub: p, kind: "WOULD_PUBLISH" });
+    else if (
+      p.status === "FAILED" &&
+      (p.phase === null || p.phase === "before_publish") &&
+      !p.publishedAt &&
+      !p.facebookPostUrl &&
+      (p.autoRetries ?? 0) < MAX_AUTO_RETRIES &&
+      opts.now - Date.parse(p.updatedAt) >= AUTO_RETRY_AFTER_HOURS * 3_600_000
+    )
+      out.push({ pub: p, kind: "FAILED" });
   }
   return out;
 }

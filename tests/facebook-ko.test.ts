@@ -35,6 +35,7 @@ const { newGroup } = await import("../server/src/integrations/facebook/groups.js
 const { refreshEligibility } = await import("../server/src/integrations/facebook/membership.js");
 const { facebookLimits } = await import("../server/src/integrations/facebook/config.js");
 const butik = await import("../server/src/butik/store.js");
+const { invalidate } = await import("../server/src/butik/inventory.js");
 const { loopaIdFor } = await import("../server/src/loopaId.js");
 
 const JOBS = process.env.LOOPA_JOBS_DIR;
@@ -143,6 +144,39 @@ test("möbeln blir live i butiken -> Marketplace och varje postbar grupp köas, 
   const sweep = await sweepLiveListings();
   assert.equal(sweep.examined, 1);
   assert.equal(sweep.enqueued, 0, "svepningen skapar inga dubbletter");
+});
+
+// 2026-12-08: gamla torrkörningar (WOULD_PUBLISH) räknades som utlagda i skarpt läge — annonsen nådde aldrig gruppen.
+test("skarpt läge: svepningen köar om en torrkörd grupp-post, men inte ett färskt fel", async () => {
+  await medlemsgrupp("111", "Möbler säljes & köpes Stockholm");
+  await medlemsgrupp("112", "Köp och sälj möbler Stockholm");
+  const job = skrivJobb(JOBS, { id: "77777777-2222-4333-8444-555555555555" });
+  const loopaId = loopaIdFor(job.id);
+  await butik.ensureRecord(loopaId, job.id, "loopa", new Date().toISOString());
+  await butik.publish(loopaId, { kind: "admin", userId: "a" });
+  await enqueueForListing(loopaId, job.id);
+  const grupper = (await store.groupPublicationsFor(loopaId)).map((p) => p.groupId);
+  assert.ok(grupper.includes("111") && grupper.includes("112"), grupper.join(","));
+  await store.updateGroupPublication(loopaId, "111", (c) => ({ ...c, status: "WOULD_PUBLISH", dryRun: true }));
+  await store.updateGroupPublication(loopaId, "112", (c) => ({ ...c, status: "FAILED", phase: null, failureReason: "Ingen skrivruta hittades" }));
+  process.env.FACEBOOK_DRY_RUN = "false";
+  invalidate(); // butikens projektion cachas 30 s — den nya möbeln ska synas för svepningen
+  try {
+    await sweepLiveListings();
+    const torr = await store.getGroupPublication(loopaId, "111");
+    assert.equal(torr?.status, "QUEUED");
+    assert.equal(torr?.dryRun, false);
+    assert.equal((await store.getGroupPublication(loopaId, "112"))?.status, "FAILED", "ett fel provas först efter 6 h");
+  } finally {
+    process.env.FACEBOOK_DRY_RUN = "true";
+    // Städa så att testerna efter inte får fler poster i kön: grupp 112 och den här möbeln är bara för det här testet.
+    await butik.unpublish(loopaId, { kind: "admin", userId: "a" });
+    await store.updateGroup("112", (g) => ({ ...g, enabledForDistribution: false, postEligible: false }));
+    for (const p of await store.allGroupPublications()) {
+      if (p.groupId === "112" || p.listingId === loopaId) await store.updateGroupPublication(p.listingId, p.groupId, (c) => ({ ...c, status: "FAILED", phase: null }));
+    }
+    await store.updateMarketplace(loopaId, (c) => ({ ...c, status: "FAILED", phase: null }));
+  }
 });
 
 // LP-2FJW-W00Y (2026-09-26): en olöst manuell åtgärd kvar sedan en TIDIGARE annons spärrade båda de
