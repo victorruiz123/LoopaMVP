@@ -424,10 +424,11 @@ main{max-width:480px;margin:0 auto;padding:28px 16px 48px}
 .titel{font-size:14px;font-weight:600;color:#5c5750}
 h1{font-size:26px;line-height:1.2;letter-spacing:-.02em;margin:6px 0 0;font-weight:800}
 .pris{display:flex;align-items:center;gap:12px;margin:18px 0 4px;padding:14px 16px;border-radius:14px;background:#f6f2ea}
-.pris .fran{font-size:17px;color:#918b81;text-decoration:line-through}
+.pris .fran{font-size:17px;color:#918b81;text-decoration:line-through;white-space:nowrap}
 .pris .pil{color:#918b81}
-.pris .till{font-size:28px;font-weight:800;letter-spacing:-.02em;color:#e4572e}
-.pris .not{font-size:13px;color:#5c5750;margin-left:auto;text-align:right}
+.pris .till{font-size:28px;font-weight:800;letter-spacing:-.02em;color:#e4572e;white-space:nowrap}
+.pris .not{font-size:13px;line-height:1.35;color:#5c5750;margin-left:auto;text-align:right;min-width:0}
+@media (max-width:400px){.pris{gap:8px;padding:12px}.pris .fran{font-size:15px}.pris .till{font-size:24px}.pris .not{font-size:12px}}
 p{margin:14px 0 0;font-size:15px;color:#3d3831}
 form{margin:0}
 .knappar{display:flex;flex-direction:column;gap:10px;margin-top:22px}

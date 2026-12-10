@@ -219,16 +219,20 @@ export function prisBlock(pf: PrisForslag | undefined): string {
     pf.typ === "sank"
       ? `<td valign="middle" style="font-size:17px;line-height:22px;color:${C.mutedSoft};text-decoration:line-through;white-space:nowrap;padding-right:10px;">${kr(pf.franPris)}</td>
          <td valign="middle" style="font-size:17px;line-height:22px;color:${C.mutedSoft};padding-right:10px;">&rarr;</td>
-         <td valign="middle" style="font-size:30px;line-height:34px;font-weight:800;letter-spacing:-.02em;color:${C.accent};white-space:nowrap;">${kr(pf.tillPris)}</td>
-         <td valign="middle" align="right" style="font-size:12px;line-height:16px;color:${C.muted};padding-left:10px;">nu i stället för<br>${esc(forslagDag(pf.nastaSankning))}</td>`
-      : `<td valign="middle" style="font-size:30px;line-height:34px;font-weight:800;letter-spacing:-.02em;color:${C.green};white-space:nowrap;">${kr(pf.franPris)}</td>
-         <td valign="middle" align="right" style="font-size:12px;line-height:16px;color:${C.muted};padding-left:10px;">i stället för ${kr(pf.tillPris)}<br>den ${esc(forslagDag(pf.nastaSankning))}</td>`;
+         <td valign="middle" width="100%" style="font-size:30px;line-height:34px;font-weight:800;letter-spacing:-.02em;color:${C.accent};white-space:nowrap;">${kr(pf.tillPris)}</td>`
+      : `<td valign="middle" width="100%" style="font-size:30px;line-height:34px;font-weight:800;letter-spacing:-.02em;color:${C.green};white-space:nowrap;">${kr(pf.franPris)}</td>`;
+  // Egen rad under priset: bredvid trycktes den ihop till fyra rader i en telefon.
+  const not =
+    pf.typ === "sank"
+      ? `nu i stället för den ${esc(forslagDag(pf.nastaSankning))}`
+      : `i stället för att sänka till ${kr(pf.tillPris)} den ${esc(forslagDag(pf.nastaSankning))}`;
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:18px;border-collapse:separate;">
     <tr><td style="border:2px solid ${C.accent};border-radius:16px;padding:18px 18px 12px;background:${C.surface};">
       <div style="font-size:11px;line-height:16px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:${C.accent};">Prisförslag · ditt svar behövs</div>
       <div style="font-size:20px;line-height:26px;font-weight:800;letter-spacing:-.01em;color:${C.ink};padding-top:4px;">${esc(forslagRubrik(pf))}</div>
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:12px 0 0;background:${C.field};border-radius:12px;"><tr><td style="padding:12px 14px;">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>${prisrad}</tr></table>
+        <div style="font-size:13px;line-height:18px;color:${C.muted};padding-top:2px;">${not}</div>
       </td></tr></table>
       <div style="font-size:14px;line-height:20px;color:${C.inkSoft};padding:12px 0 16px;">${esc(pf.varfor ?? pf.skal)}</div>
       ${knappCell(k.ja, lankar.ja, true)}${knappCell(k.nej, lankar.nej, false)}
