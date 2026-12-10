@@ -58,7 +58,7 @@ test("Marketplace-texten bär skick, pris, mått, uppmaningen och adressen — r
   assert.match(copy.description, /Skick: Mycket gott skick/);
   assert.match(copy.description, /Pris: 6.500 kr/);
   assert.match(copy.description, /Mått: B 230 × D 98 × H 82 cm/);
-  assert.match(copy.description, /Köp möbeln och se fullständig information via Loopa:\nhttps:\/\/loopa\.nu\/butik\/objekt\/LP-/);
+  assert.ok(!/via Loopa|loopa\.nu|kassan/i.test(copy.description), "ingen Loopa-länk eller kassahänvisning");
   assert.ok(!copy.description.includes("Hämtas"));
 });
 
@@ -91,13 +91,12 @@ test("Facebook-beskrivningen pekar på den KÖPBARA produktsidan (objekt/<id>) �
   assert.equal(r.listing.canonicalUrl, kanoniskAdress);
 
   const mp = marketplaceCopy(r.listing);
-  assert.ok(mp.description.includes(kanoniskAdress), "Marketplace-beskrivningen bär den exakta produktadressen");
+  assert.ok(!mp.description.includes("loopa.nu"), "Marketplace-beskrivningen bär ingen Loopa-länk");
 
   const grupp = groupPostCopy(r.listing);
-  assert.ok(grupp.includes(kanoniskAdress), "grupp-textinlägget bär SAMMA adress som Marketplace");
+  assert.ok(grupp.includes(kanoniskAdress), "grupp-textinlägget bär produktadressen");
 
   // "Sälj något" i en grupp återanvänder Marketplace-texten rakt av (mapping.ts, groupListingCopy) —
-  // samma skäl som Marketplace: inget textfält, inget köp möjligt utom via länken.
   const { groupListingCopy } = await import("../server/src/integrations/facebook/mapping.js");
   assert.deepEqual(groupListingCopy(r.listing), mp, "säljinlägget i grupper är exakt Marketplace-texten");
 

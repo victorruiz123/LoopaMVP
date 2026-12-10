@@ -75,7 +75,7 @@ test("säljinläggets text är Marketplace-texten: egen rubrik, eget pris, Loopa
   const copy = groupListingCopy(r.listing);
   assert.equal(copy.title, "Sweef Cloud 3-sits soffa i grå sammet");
   assert.match(copy.description, /Pris: 6\s500 kr/, "Intl skriver tusentalsavgränsaren som hårt mellanslag");
-  assert.ok(copy.description.trimEnd().endsWith(r.listing.canonicalUrl), "adressen står sist");
+  assert.ok(!copy.description.includes(r.listing.canonicalUrl), "ingen Loopa-adress i säljinlägget");
   const snap = groupListingSnapshot(r.listing);
   assert.equal(snap.kind, "listing");
   assert.equal(snap.title, "Sweef Cloud 3-sits soffa i grå sammet");
@@ -145,7 +145,7 @@ test("skarpt läge: Publicera trycks en gång, bara målgruppen får säljinläg
     assert.equal(l.fields.title, "Sweef Cloud 3-sits soffa i grå sammet", "annonsrubriken, samma som Tradera och Blocket");
     assert.equal(l.fields.price, "6500");
     assert.equal(l.fields.condition, "Använd – i gott skick");
-    assert.match(l.fields.description, /https:\/\/loopa\.nu\/butik\/objekt\//);
+    assert.ok(!/loopa\.nu/.test(l.fields.description), "ingen Loopa-länk i säljinlägget");
     assert.equal(l.fields.location, "Stockholm");
     assert.equal(l.fields.marketplace, "false", "Marketplace har sin egen kö — aldrig via gruppens formulär");
     assert.equal(l.fields.groups, "Secondhand Stockholm", "exakt en grupp");

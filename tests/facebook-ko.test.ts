@@ -304,7 +304,7 @@ test("skarpt läge mot attrappen: Publicera trycks, adressen läses, och ett and
     assert.equal(fält.price, "6500");
     assert.equal(fält.category, "Möbler");
     assert.equal(fält.condition, "Använd – i gott skick");
-    assert.match(fält.description, /https:\/\/loopa\.nu\/butik\/objekt\//);
+    assert.ok(!/loopa\.nu/.test(fält.description), "ingen Loopa-länk i Marketplace-beskrivningen");
     assert.equal(attrapp.lage.marketplace[0].files.length, 2);
 
     const gp = await store.getGroupPublication(loopaId, "111");

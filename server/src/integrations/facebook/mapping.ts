@@ -146,9 +146,14 @@ export async function facebookListingFor(rajob: ConditionJob): Promise<ListingRe
   };
 }
 
-/** Leveransraden, som produktsidan säger den: priset är möbelns, leveransen läggs till i kassan. */
-function deliveryLine(l: FacebookListing): string | null {
-  return l.deliveryFeeSek ? `Hemleverans i Stockholm: ${formatSek(l.deliveryFeeSek)} (läggs till i kassan på Loopa).` : null;
+/**
+ * Leveransraden, som produktsidan säger den: priset är möbelns, leveransen läggs till i kassan.
+ * Marketplace och säljinlägg får bara beloppet — ingen hänvisning till Loopa i den texten.
+ */
+function deliveryLine(l: FacebookListing, nämnLoopa = true): string | null {
+  if (!l.deliveryFeeSek) return null;
+  const rad = `Hemleverans i Stockholm: ${formatSek(l.deliveryFeeSek)}`;
+  return nämnLoopa ? `${rad} (läggs till i kassan på Loopa).` : rad;
 }
 
 /**
@@ -192,9 +197,9 @@ function dimensionsLine(l: FacebookListing): string | null {
  *
  *   {{rubrik}}          (Marketplace har ett eget rubrikfält; texten börjar med stycket)
  *   {{kort beskrivning}}
- *   Skick: …  Mått: …  Pris: …
- *   Köp möbeln och se fullständig information via Loopa:
- *   {{kanonisk adress}}
+ *   Skick: …  Mått: …  Pris: …  Hemleverans i Stockholm: …
+ *
+ * Ingen Loopa-länk och ingen hänvisning till Loopas kassa i beskrivningen (beslut 2026-12-10).
  */
 export function marketplaceCopy(l: FacebookListing): { title: string; description: string } {
   const rader = [
@@ -203,10 +208,7 @@ export function marketplaceCopy(l: FacebookListing): { title: string; descriptio
     l.conditionLabel ? `Skick: ${l.conditionLabel}` : null,
     dimensionsLine(l),
     `Pris: ${formatSek(l.price)}`,
-    deliveryLine(l),
-    "",
-    "Köp möbeln och se fullständig information via Loopa:",
-    l.canonicalUrl,
+    deliveryLine(l, false),
   ].filter((r): r is string => r !== null);
   return { title: capTitle(l.title), description: rader.join("\n").replace(/\n{3,}/g, "\n\n").trim() };
 }
@@ -244,7 +246,7 @@ export function marketplaceSnapshot(l: FacebookListing, category: string): Marke
 
 /**
  * Säljinlägget i en köp/sälj-grupp ("Sälj något"). Samma formulär som Marketplace — rubrik, pris och
- * beskrivning är egna fält — så det är Marketplace-texten som gäller, med Loopa-adressen sist.
+ * beskrivning är egna fält — så det är Marketplace-texten som gäller, utan Loopa-adressen.
  */
 export function groupListingCopy(l: FacebookListing): { title: string; description: string } {
   return marketplaceCopy(l);

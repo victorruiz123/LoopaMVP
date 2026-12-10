@@ -242,7 +242,8 @@ test("D. Facebook bär produktsidans pris; Tradera bär möbeln plus hemleverans
   assert.equal(fb.listing.deliveryFeeSek, 700, "kassans fraktavgift — samma tal som produktsidan visar");
   const mp = marketplaceCopy(fb.listing);
   assert.match(mp.description, /Pris: 1\s000 kr/);
-  assert.match(mp.description, /Hemleverans i Stockholm: 700 kr \(läggs till i kassan på Loopa\)\./);
+  assert.match(mp.description, /Hemleverans i Stockholm: 700 kr$/m);
+  assert.ok(!/Loopa/.test(mp.description), "ingen hänvisning till Loopa i Marketplace-beskrivningen");
   assert.ok(!/1\s700/.test(mp.description), "aldrig möbeln + frakt i ett tal på Facebook — det talet finns inte på produktsidan");
   assert.match(groupPostCopy(fb.listing), /Hemleverans i Stockholm: 700 kr/);
 
