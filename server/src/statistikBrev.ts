@@ -50,7 +50,7 @@ import type { ConditionJob } from "./types.js";
 import { byggHtml } from "./statistikBrevHtml.js";
 import { publicCardFor } from "./publicCard.js";
 import { loopaIdFor } from "./loopaId.js";
-import { forslagLankar, knappText, nyttForslag, prisLageFor, prisRekommendation, sparaForslag, type PrisForslag, type PrisLage } from "./statistikBrevPris.js";
+import { forslagLankar, forslagRubrik, knappText, nyttForslag, prisLageFor, prisRekommendation, sparaForslag, type PrisForslag, type PrisLage } from "./statistikBrevPris.js";
 
 // ---------------------------------------------------------------------------
 // Form
@@ -512,7 +512,7 @@ export function byggBrev(
     const lankar = pf ? forslagLankar(pf.id) : null;
     if (pf && lankar) {
       const k = knappText(pf);
-      rader.push("", `Vår rekommendation: ${pf.skal}`, `  ${k.ja}: ${lankar.ja}`, `  ${k.nej}: ${lankar.nej}`);
+      rader.push("", `PRISFÖRSLAG: ${forslagRubrik(pf)}`, pf.skal, `  ${k.ja}: ${lankar.ja}`, `  ${k.nej}: ${lankar.nej}`);
     }
   }
 
@@ -528,7 +528,10 @@ export function byggBrev(
     "Loopa",
   );
 
-  const subject = antal === 1 ? `Så går det för ${mobler[0].titel}` : `Så går det för dina ${antal} möbler`;
+  const medForslag = mobler.filter((m) => forslag[m.jobId] && forslagLankar(forslag[m.jobId].id)).length;
+  const subject =
+    (antal === 1 ? `Så går det för ${mobler[0].titel}` : `Så går det för dina ${antal} möbler`) +
+    (medForslag === 1 ? " – ett prisförslag väntar" : medForslag > 1 ? ` – ${medForslag} prisförslag väntar` : "");
   const html = byggHtml({ mobler, summor: mobler.map((m) => summaFor(m.statistik)), jamfor, dagar, kanaler, profilUrl: lank, fornamn, avregistreraUrl: avreg, nu, forslag });
   const headers = avregistreringsHuvuden(avreg);
   return { to: epost, subject, body: rader.join("\n"), html, kind: "statistikbrev", ...(avreg ? { headers } : {}) };
@@ -644,7 +647,12 @@ export function skickaStatistikBrev(
       const brevdagar = brevDagar() || 4;
       const rek = prisRekommendationer(mobler, fore, nu, brevdagar);
       const forslagFor = (till: string, prov: boolean) =>
-        Object.fromEntries([...rek].map(([jobId, r]) => [jobId, nyttForslag(jobId, till, r, nu, prov)]));
+        Object.fromEntries(
+          [...rek].map(([jobId, r]) => {
+            const m = mobler.find((x) => x.jobId === jobId);
+            return [jobId, nyttForslag(jobId, till, r, nu, prov, { titel: m?.titel, bildUrl: m?.bildUrl, kortUrl: m?.kortUrl })];
+          }),
+        );
       const forslag = forslagFor(epost, false);
       const brev = byggBrev(epost, mobler, fore, namn.get(epost) ?? null, nu, brevdagar, forslag);
       if (opt.provTill) {

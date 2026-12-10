@@ -72,8 +72,10 @@ export interface PrisRekommendation {
   tillPris: number;
   /** Den planerade sänkningen när förslaget gjordes. */
   nastaSankning: string;
-  /** En mening om varför, i klartext för säljaren. */
+  /** Hela rekommendationen i en mening, för textbrevet och sidan. */
   skal: string;
+  /** Bara skälet — det som står under prisraden i HTML-brevet. */
+  varfor: string;
 }
 
 export interface PrisForslag extends PrisRekommendation {
@@ -83,6 +85,10 @@ export interface PrisForslag extends PrisRekommendation {
   skapad: string;
   giltigTill: string;
   prov?: boolean;
+  /** För bekräftelsesidan: möbelns namn, omslag och kort, som de stod i brevet. */
+  titel?: string;
+  bildUrl?: string | null;
+  kortUrl?: string | null;
   beslut: { val: "ja" | "nej"; at: string } | null;
 }
 
@@ -143,18 +149,22 @@ export function prisRekommendation(lage: PrisLage | null | undefined, nytt: Nytt
       nytt.kontakter > 0
         ? `${nytt.kontakter === 1 ? "en köpare har" : `${nytt.kontakter} köpare har`} hört av sig`
         : `${nytt.sparade} personer har sparat möbeln`;
+    const varfor = `Sedan förra brevet ${vad}. Intresset finns — då är det onödigt att sänka just nu.`;
     return {
       typ: "behall",
       ...bas,
+      varfor,
       skal: `Sedan förra brevet ${vad}. Vi rekommenderar att behålla ${kr(lage.currentPrice)} en vecka till i stället för att sänka till ${kr(till)} den ${dag(lage.nextDropAt)}.`,
     };
   }
 
   if (!intresse && nytt.bud === 0 && nytt.exponering >= SANK_MIN_EXPONERING && kvar > SANK_MIN_KVAR_MS) {
+    const tittat = `${nytt.exponering.toLocaleString("sv-SE")} personer har tittat sedan förra brevet, men ingen har sparat, skrivit eller budat`;
     return {
       typ: "sank",
       ...bas,
-      skal: `${nytt.exponering.toLocaleString("sv-SE")} har tittat sedan förra brevet, men ingen har sparat, skrivit eller budat. Vi rekommenderar att sänka till ${kr(till)} nu i stället för den ${dag(lage.nextDropAt)}.`,
+      varfor: `${tittat}. Möbeln syns — det är priset som håller köparna borta.`,
+      skal: `${tittat}. Vi rekommenderar att sänka till ${kr(till)} nu i stället för den ${dag(lage.nextDropAt)}.`,
     };
   }
   return null;
@@ -188,9 +198,19 @@ function skrivLager(l: Lager, nu = Date.now()): void {
 }
 
 /** Ett nytt förslag, inte sparat. Sparas med `sparaForslag` först när brevet gått iväg. */
-export function nyttForslag(jobId: string, epost: string, r: PrisRekommendation, nu: Date, prov = false): PrisForslag {
+export function nyttForslag(
+  jobId: string,
+  epost: string,
+  r: PrisRekommendation,
+  nu: Date,
+  prov = false,
+  mobel: { titel?: string; bildUrl?: string | null; kortUrl?: string | null } = {},
+): PrisForslag {
   return {
     ...r,
+    ...(mobel.titel ? { titel: mobel.titel } : {}),
+    ...(mobel.bildUrl ? { bildUrl: mobel.bildUrl } : {}),
+    ...(mobel.kortUrl ? { kortUrl: mobel.kortUrl } : {}),
     id: randomUUID(),
     jobId,
     epost: epost.trim().toLowerCase(),
@@ -242,6 +262,16 @@ export function forslagLankar(id: string): { ja: string; nej: string } | null {
   return { ja: u("ja"), nej: u("nej") };
 }
 
+/** Frågan förslaget ställer, som rubrik i brevet och på sidan. */
+export function forslagRubrik(r: PrisRekommendation): string {
+  return r.typ === "sank" ? `Sänk till ${kr(r.tillPris)} nu?` : `Behåll ${kr(r.franPris)} en vecka till?`;
+}
+
+/** Datum för brevet och sidan: "15 december". */
+export function forslagDag(iso: string): string {
+  return dag(iso);
+}
+
 /** Knapptexterna, samma i text och HTML. */
 export function knappText(r: PrisRekommendation): { ja: string; nej: string } {
   return r.typ === "sank" ? { ja: `Ja, sänk till ${kr(r.tillPris)}`, nej: "Nej, följ planen" } : { ja: `Ja, behåll ${kr(r.franPris)}`, nej: "Nej, sänk som planerat" };
@@ -259,12 +289,24 @@ export interface PrisBeroenden {
   persist: (job: ConditionJob) => Promise<void>;
   annonsenLever: (job: ConditionJob) => Promise<boolean>;
   intervallMs: () => number;
+  /** Ett kort brev till admin om säljarens beslut. Får falla utan att beslutet faller. */
+  meddelaAdmin: (amne: string, text: string) => Promise<void>;
 }
 
 async function standardBeroenden(): Promise<PrisBeroenden> {
   const js = await import("./jobStore.js");
   const pl = await import("./priceLadder.js");
-  return { getJob: js.getJob, persist: js.persist, annonsenLever: pl.annonsenLever, intervallMs: pl.dropIntervalMs };
+  return {
+    getJob: js.getJob,
+    persist: js.persist,
+    annonsenLever: pl.annonsenLever,
+    intervallMs: pl.dropIntervalMs,
+    meddelaAdmin: async (subject, body) => {
+      const { adminEmails } = await import("./admin.js");
+      const { sendLetter } = await import("./efterlysning/notify.js");
+      for (const to of adminEmails()) await sendLetter({ to, subject, body, kind: "pris" });
+    },
+  };
 }
 
 let pagar = Promise.resolve();
@@ -328,6 +370,22 @@ async function beslutaNu(id: string, val: "ja" | "nej", nu: Date, b?: Partial<Pr
   await d.persist(job);
   bokfor();
   console.info(`[statistikbrev] ${f.epost} godkände prisförslaget (${f.typ}) för ${f.jobId.slice(0, 8)}: nästa sänkning ${ladder.nextDropAt}`);
+  const namn = f.titel ?? f.jobId.slice(0, 8);
+  try {
+    await d.meddelaAdmin(
+      f.typ === "sank" ? `${namn}: säljaren godkände sänkning till ${kr(f.tillPris)}` : `${namn}: säljaren behåller ${kr(f.franPris)} en vecka till`,
+      [
+        `${f.epost} godkände prisförslaget i statistikbrevet.`,
+        "",
+        f.skal,
+        "",
+        f.typ === "sank" ? "Prisstegen gör sänkningen vid nästa varv (inom en kvart)." : `Nästa sänkning är flyttad till ${dag(ladder.nextDropAt!)}.`,
+        f.kortUrl ? `Annonsen: ${f.kortUrl}` : `Jobb: ${f.jobId}`,
+      ].join("\n"),
+    );
+  } catch (err) {
+    console.warn(`[statistikbrev] brevet till admin om prisförslaget föll: ${err instanceof Error ? err.message : String(err)}`);
+  }
   return {
     ok: true,
     text:
@@ -345,14 +403,78 @@ function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
 
+function profilUrl(): string | null {
+  const base = (process.env.LOOPA_PUBLIC_URL ?? "").trim().replace(/\/+$/, "");
+  return base ? `${base}/butik/profil` : null;
+}
+
+/** Sidan i Loopas egna färger, samma som brevet (statistikBrevHtml.ts). */
 function sida(res: ServerResponse, status: number, rubrik: string, innehall: string): void {
   res.writeHead(status, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex" });
   res.end(`<!doctype html><html lang="sv"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex"><title>${esc(rubrik)} – Loopa</title>
-<style>body{font-family:system-ui,-apple-system,sans-serif;max-width:440px;margin:15vh auto;padding:0 20px;color:#14110d;background:#faf7f1;line-height:1.5}
-h1{font-size:1.4rem}button{font:inherit;font-weight:700;padding:12px 22px;border-radius:999px;border:0;background:#e4572e;color:#fff;cursor:pointer}
-.nej{background:#fff;color:#14110d;border:1px solid #e6e1d4}</style>
-</head><body><h1>${esc(rubrik)}</h1>${innehall}</body></html>`);
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;background:#faf7f1;color:#14110d;line-height:1.5;-webkit-font-smoothing:antialiased}
+main{max-width:480px;margin:0 auto;padding:28px 16px 48px}
+.logo{font-size:28px;font-weight:800;letter-spacing:-.04em;color:#e4572e;text-decoration:none}
+.kort{margin-top:24px;background:#fff;border:1px solid #e6e1d4;border-radius:20px;overflow:hidden;box-shadow:0 1px 2px rgba(20,17,13,.04),0 8px 24px rgba(20,17,13,.06)}
+.kort img{display:block;width:100%;height:220px;object-fit:cover;background:#f6f2ea}
+.inre{padding:22px 22px 24px}
+.titel{font-size:14px;font-weight:600;color:#5c5750}
+h1{font-size:26px;line-height:1.2;letter-spacing:-.02em;margin:6px 0 0;font-weight:800}
+.pris{display:flex;align-items:center;gap:12px;margin:18px 0 4px;padding:14px 16px;border-radius:14px;background:#f6f2ea}
+.pris .fran{font-size:17px;color:#918b81;text-decoration:line-through}
+.pris .pil{color:#918b81}
+.pris .till{font-size:28px;font-weight:800;letter-spacing:-.02em;color:#e4572e}
+.pris .not{font-size:13px;color:#5c5750;margin-left:auto;text-align:right}
+p{margin:14px 0 0;font-size:15px;color:#3d3831}
+form{margin:0}
+.knappar{display:flex;flex-direction:column;gap:10px;margin-top:22px}
+button,.lank{display:block;width:100%;font:inherit;font-size:16px;font-weight:700;padding:15px 22px;border-radius:999px;border:1px solid transparent;cursor:pointer;text-align:center;text-decoration:none}
+.primar{background:#e4572e;color:#fff}
+.primar:hover{background:#d14a23}
+.sekundar{background:#fff;color:#14110d;border-color:#e6e1d4}
+.sekundar:hover{background:#f6f2ea}
+.fint{font-size:13px;color:#918b81;margin-top:16px;text-align:center}
+.ikon{width:56px;height:56px;border-radius:28px;display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:800;margin-bottom:14px}
+.ok{background:#e6f4ea;color:#1f7a43}
+.stopp{background:#f6f2ea;color:#5c5750}
+</style>
+</head><body><main><a class="logo" href="https://loopa.nu">loopa</a>${innehall}</main></body></html>`);
+}
+
+function prisRad(f: PrisForslag): string {
+  if (f.typ === "sank") {
+    return `<div class="pris"><span class="fran">${esc(kr(f.franPris))}</span><span class="pil">→</span><span class="till">${esc(kr(f.tillPris))}</span><span class="not">nu i stället för<br>${esc(dag(f.nastaSankning))}</span></div>`;
+  }
+  return `<div class="pris"><span class="till">${esc(kr(f.franPris))}</span><span class="not">i stället för ${esc(kr(f.tillPris))}<br>den ${esc(dag(f.nastaSankning))}</span></div>`;
+}
+
+function kortHtml(f: PrisForslag | null, inre: string): string {
+  const bild = f?.bildUrl ? `<img src="${esc(f.bildUrl)}" alt="${esc(f.titel ?? "")}">` : "";
+  return `<div class="kort">${bild}<div class="inre">${inre}</div></div>`;
+}
+
+function efterKnappar(f: PrisForslag | null): string {
+  const lankar = [
+    f?.kortUrl ? `<a class="lank primar" href="${esc(f.kortUrl)}">Se annonsen</a>` : "",
+    profilUrl() ? `<a class="lank sekundar" href="${esc(profilUrl()!)}">Öppna din profil</a>` : "",
+  ].filter(Boolean);
+  return lankar.length ? `<div class="knappar">${lankar.join("")}</div>` : "";
+}
+
+/** Resultatet: en bock när det gick, en neutral ikon när ingenting ändrades. */
+function utfallSida(res: ServerResponse, status: number, f: PrisForslag | null, ok: boolean, rubrik: string, text: string): void {
+  sida(
+    res,
+    status,
+    rubrik,
+    kortHtml(
+      f,
+      `<div class="ikon ${ok ? "ok" : "stopp"}">${ok ? "✓" : "–"}</div>${f?.titel ? `<div class="titel">${esc(f.titel)}</div>` : ""}<h1>${esc(rubrik)}</h1><p>${esc(text)}</p>${efterKnappar(f)}`,
+    ),
+  );
 }
 
 /** Hanterar GET (bekräftelsesidan) och POST (beslutet). Sant om vägen var vår. */
@@ -362,37 +484,48 @@ export async function hanteraPrisforslag(req: IncomingMessage, res: ServerRespon
   const token = url.searchParams.get("t") ?? "";
   const val = url.searchParams.get("val") === "nej" ? "nej" : url.searchParams.get("val") === "ja" ? "ja" : null;
   if (!id || !val || !forslagTokenStammer(id, token)) {
-    sida(res, 400, "Länken fungerar inte", "<p>Länken är ofullständig. Svara på mejlet du fick, så hjälper vi dig.</p>");
+    utfallSida(res, 400, null, false, "Länken fungerar inte", "Länken är ofullständig. Svara på mejlet du fick, så hjälper vi dig.");
     return true;
   }
   if (req.method === "POST") {
     req.resume();
+    const f = hamtaForslag(id);
     try {
       const u = await besluta(id, val, new Date(), beroenden);
-      sida(res, u.ok ? 200 : 409, u.ok ? "Tack!" : "Ingenting ändrades", `<p>${esc(u.text)}</p>`);
+      utfallSida(res, u.ok ? 200 : 409, f, u.ok, u.ok ? (val === "ja" ? "Klart!" : "Då kör vi enligt planen") : "Ingenting ändrades", u.text.replace(/^Klart! /, ""));
     } catch (err) {
       console.warn(`[statistikbrev] prisförslaget ${id} föll: ${err instanceof Error ? err.message : String(err)}`);
-      sida(res, 500, "Något gick fel", "<p>Det gick inte att spara just nu. Försök igen om en stund, eller svara på mejlet.</p>");
+      utfallSida(res, 500, f, false, "Något gick fel", "Det gick inte att spara just nu. Försök igen om en stund, eller svara på mejlet.");
     }
     return true;
   }
   if (req.method === "GET" || req.method === "HEAD") {
     const f = hamtaForslag(id);
     if (!f) {
-      sida(res, 404, "Förslaget finns inte längre", "<p>Nästa brev har ett nytt förslag, om det finns något att föreslå.</p>");
+      utfallSida(res, 404, null, false, "Förslaget finns inte längre", "Nästa brev har ett nytt förslag, om det finns något att föreslå.");
       return true;
     }
     if (f.beslut) {
-      sida(res, 200, "Redan besvarat", `<p>Du svarade ${f.beslut.val === "ja" ? "ja" : "nej"} på det här förslaget den ${esc(dag(f.beslut.at))}.</p>`);
+      utfallSida(res, 200, f, true, "Redan besvarat", `Du svarade ${f.beslut.val === "ja" ? "ja" : "nej"} på det här förslaget den ${dag(f.beslut.at)}.`);
       return true;
     }
+    // Båda svaren går att ge här — den som tryckte fel i mejlet ska inte behöva gå tillbaka.
+    // Knappen säljaren tryckte på i brevet står först och är den framhävda.
     const k = knappText(f);
+    const bas = `${PRISFORSLAG_VAG}?f=${encodeURIComponent(id)}&t=${encodeURIComponent(token)}`;
+    const knapp = (v: "ja" | "nej", primar: boolean) =>
+      `<form method="post" action="${esc(`${bas}&val=${v}`)}"><button type="submit" class="${primar ? "primar" : "sekundar"}">${esc(v === "ja" ? k.ja : k.nej)}</button></form>`;
+    const knappar = val === "ja" ? knapp("ja", true) + knapp("nej", false) : knapp("nej", true) + knapp("ja", false);
     sida(
       res,
       200,
-      f.typ === "sank" ? "Sänka priset nu?" : "Behålla priset en vecka till?",
-      `<p>${esc(f.skal)}</p>
-<form method="post"><button type="submit" class="${val === "nej" ? "nej" : ""}">${esc(val === "ja" ? k.ja : k.nej)}</button></form>`,
+      forslagRubrik(f),
+      kortHtml(
+        f,
+        `${f.titel ? `<div class="titel">${esc(f.titel)}</div>` : ""}<h1>${esc(forslagRubrik(f))}</h1>${prisRad(f)}<p>${esc(f.varfor ?? f.skal)}</p>
+<div class="knappar">${knappar}</div>
+<div class="fint">Ändringen gäller på alla marknadsplatser där möbeln ligger ute. Lägsta priset du valt gäller alltid.</div>`,
+      ),
     );
     return true;
   }

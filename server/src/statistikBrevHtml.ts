@@ -17,7 +17,7 @@
 
 import type { Jamforelse, Mobel, MobelSumma } from "./statistikBrev.js";
 import { okning } from "./statistikBrev.js";
-import { forslagLankar, knappText, type PrisForslag } from "./statistikBrevPris.js";
+import { forslagDag, forslagLankar, forslagRubrik, knappText, type PrisForslag } from "./statistikBrevPris.js";
 
 const C = {
   bg: "#faf7f1",
@@ -191,20 +191,50 @@ function diagram(dagar: Array<{ datum: string; antal: number }>): string {
 }
 
 /**
- * Rekommendationen om priset, med två knappar. Knapparna öppnar en sida där säljaren bekräftar —
- * en länk i ett mejl får aldrig ändra något på egen hand (se statistikBrevPris.ts).
+ * En knapp som ritas likadant i Outlook: färgen sitter på tabellcellen, inte bara på länken, så
+ * Word-motorn som inte förstår padding på <a> ändå visar en hel knapp.
+ */
+function knappCell(text: string, href: string, primar: boolean): string {
+  const bg = primar ? C.accent : C.surface;
+  const fg = primar ? "#ffffff" : C.ink;
+  const kant = primar ? C.accent : C.border;
+  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="display:inline-table;margin:0 8px 8px 0;vertical-align:top;"><tr>
+    <td bgcolor="${bg}" style="border-radius:999px;background:${bg};border:1px solid ${kant};">
+      <a href="${esc(href)}" style="display:inline-block;padding:13px 22px;font-family:${FONT};font-size:15px;line-height:18px;font-weight:700;color:${fg};text-decoration:none;border-radius:999px;">${esc(text)}</a>
+    </td>
+  </tr></table>`;
+}
+
+/**
+ * Rekommendationen om priset: frågan, prisraden, skälet och två knappar. Knapparna öppnar en sida
+ * där säljaren bekräftar — en länk i ett mejl får aldrig ändra något på egen hand (statistikBrevPris.ts).
  */
 export function prisBlock(pf: PrisForslag | undefined): string {
   if (!pf) return "";
   const lankar = forslagLankar(pf.id);
   if (!lankar) return "";
   const k = knappText(pf);
-  return `<div style="margin-top:16px;padding:16px;border-radius:14px;border:1px solid ${C.border};background:${C.field};">
-    <div style="font-size:12px;line-height:16px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:${C.accent};">Vår rekommendation</div>
-    <div style="font-size:14px;line-height:20px;color:${C.ink};padding-top:6px;">${esc(pf.skal)}</div>
-    <div style="padding-top:14px;">${knapp(k.ja, lankar.ja, true)}<span style="display:inline-block;width:8px;"></span>${knapp(k.nej, lankar.nej, false)}</div>
-    <div style="font-size:12px;line-height:16px;color:${C.muted};padding-top:10px;">Du bekräftar på nästa sida. Svarar du inte händer ingenting — priset följer din plan.</div>
-  </div>`;
+  const kr = (n: number) => `${tal(n)}&nbsp;kr`;
+  const prisrad =
+    pf.typ === "sank"
+      ? `<td valign="middle" style="font-size:17px;line-height:22px;color:${C.mutedSoft};text-decoration:line-through;white-space:nowrap;padding-right:10px;">${kr(pf.franPris)}</td>
+         <td valign="middle" style="font-size:17px;line-height:22px;color:${C.mutedSoft};padding-right:10px;">&rarr;</td>
+         <td valign="middle" style="font-size:30px;line-height:34px;font-weight:800;letter-spacing:-.02em;color:${C.accent};white-space:nowrap;">${kr(pf.tillPris)}</td>
+         <td valign="middle" align="right" style="font-size:12px;line-height:16px;color:${C.muted};padding-left:10px;">nu i stället för<br>${esc(forslagDag(pf.nastaSankning))}</td>`
+      : `<td valign="middle" style="font-size:30px;line-height:34px;font-weight:800;letter-spacing:-.02em;color:${C.green};white-space:nowrap;">${kr(pf.franPris)}</td>
+         <td valign="middle" align="right" style="font-size:12px;line-height:16px;color:${C.muted};padding-left:10px;">i stället för ${kr(pf.tillPris)}<br>den ${esc(forslagDag(pf.nastaSankning))}</td>`;
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:18px;border-collapse:separate;">
+    <tr><td style="border:2px solid ${C.accent};border-radius:16px;padding:18px 18px 12px;background:${C.surface};">
+      <div style="font-size:11px;line-height:16px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:${C.accent};">Prisförslag · ditt svar behövs</div>
+      <div style="font-size:20px;line-height:26px;font-weight:800;letter-spacing:-.01em;color:${C.ink};padding-top:4px;">${esc(forslagRubrik(pf))}</div>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:12px 0 0;background:${C.field};border-radius:12px;"><tr><td style="padding:12px 14px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>${prisrad}</tr></table>
+      </td></tr></table>
+      <div style="font-size:14px;line-height:20px;color:${C.inkSoft};padding:12px 0 16px;">${esc(pf.varfor ?? pf.skal)}</div>
+      ${knappCell(k.ja, lankar.ja, true)}${knappCell(k.nej, lankar.nej, false)}
+      <div style="font-size:12px;line-height:17px;color:${C.mutedSoft};padding:6px 0 4px;">Du bekräftar på nästa sida. Svarar du inte följer priset din plan — lägsta priset du valt gäller alltid.</div>
+    </td></tr>
+  </table>`;
 }
 
 function mobelKort(m: Mobel, s: MobelSumma, f: MobelSumma | null, sedan: string, nu: Date, pf?: PrisForslag): string {
@@ -259,7 +289,8 @@ function mobelKort(m: Mobel, s: MobelSumma, f: MobelSumma | null, sedan: string,
     kanaler += kanalRubrik("Blocket", C.blocket, kvar, b.at) + rutor(celler);
   }
 
-  const text = insikt(m, s);
+  // Med ett prisförslag säger förslaget redan vad siffrorna betyder — två rutor om samma sak förvirrar.
+  const text = pf && forslagLankar(pf.id) ? null : insikt(m, s);
   const insiktsrad = text
     ? `<div style="margin-top:16px;padding:12px 14px;border-radius:12px;background:${C.accentLight};font-size:14px;line-height:20px;color:${C.accentInk};">${esc(text)}</div>`
     : "";
@@ -291,6 +322,22 @@ function sett(summor: MobelSumma[], jamfor: Record<string, MobelSumma>, jobIds: 
   return { nu, okning: upp };
 }
 
+/** Högst upp, när brevet har förslag: så att knapparna längre ner inte missas. */
+function forslagNotis(forslag: Record<string, PrisForslag> | undefined, mobler: Mobel[]): string {
+  const med = mobler.filter((m) => forslag?.[m.jobId] && forslagLankar(forslag[m.jobId].id));
+  if (med.length === 0) return "";
+  const text =
+    med.length === 1
+      ? `Vi har ett prisförslag för ${med[0].titel} — svara med en knapp längre ner.`
+      : `Vi har prisförslag för ${med.length} av dina möbler — svara med knapparna längre ner.`;
+  return `<tr><td style="padding:0 0 16px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:${C.accentLight};border-radius:14px;"><tr>
+      <td width="36" valign="top" style="padding:14px 0 14px 16px;font-size:18px;line-height:20px;">💡</td>
+      <td style="padding:14px 16px 14px 8px;font-size:14px;line-height:20px;font-weight:600;color:${C.accentInk};">${esc(text)}</td>
+    </tr></table>
+  </td></tr>`;
+}
+
 export function byggHtml(opt: {
   mobler: Mobel[];
   summor: MobelSumma[];
@@ -313,7 +360,7 @@ export function byggHtml(opt: {
   const idag = nu.toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm", day: "numeric", month: "long" });
   const antal = mobler.length;
   const rubrik = antal === 1 ? "Så går det för din möbel" : `Så går det för dina ${antal} möbler`;
-  const sedanDag = kort(jamfor.at).replace(/\s\d{2}:\d{2}$/, "");
+  const sedanDag = kort(jamfor.at).replace(/\s\d{2}:\d{2}$/, "").replace(/\.$/, "");
   const sedan = jamfor.kalla === "brev" ? `sedan förra brevet ${sedanDag}` : `senaste ${opt.dagar} dagarna`;
   const totalt = sett(summor, jamfor.perMobel, mobler.map((m) => m.jobId));
 
@@ -341,7 +388,8 @@ export function byggHtml(opt: {
   const ingress = `Här ser du hur många som tittat, sparat och hört av sig på ${esc(kanaler)} — totalt, och ${esc(sedan)}.`;
 
   // Dold förhandstext: det inkorgen visar efter ämnesraden.
-  const forhand = `${tal(totalt.nu)} visningar och klick totalt${upp ? `, +${tal(upp)} ${esc(sedan)}` : ""} — se hur det går för ${
+  const antalForslag = mobler.filter((m) => opt.forslag?.[m.jobId] && forslagLankar(opt.forslag[m.jobId].id)).length;
+  const forhand = `${antalForslag === 1 ? "Ett prisförslag väntar på ditt svar. " : antalForslag > 1 ? `${antalForslag} prisförslag väntar på ditt svar. ` : ""}${tal(totalt.nu)} visningar och klick totalt${upp ? `, +${tal(upp)} ${esc(sedan)}` : ""} — se hur det går för ${
     antal === 1 ? esc(mobler[0].titel) : `dina ${antal} möbler`
   }.`;
 
@@ -373,6 +421,7 @@ export function byggHtml(opt: {
         <div style="font-size:15px;line-height:22px;color:${C.inkSoft};padding-top:8px;">${ingress}</div>
       </td></tr>
       ${sammanfattning}
+      ${forslagNotis(opt.forslag, mobler)}
       ${kortHtml}
       ${profilUrl ? `<tr><td align="center" style="padding:10px 0 30px;">${knapp("Öppna din profil", profilUrl, true)}</td></tr>` : ""}
       <tr><td style="padding:22px 4px 0;border-top:1px solid ${C.border};font-size:12px;line-height:18px;color:${C.mutedSoft};">

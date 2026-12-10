@@ -32,7 +32,7 @@ test("sänk nu: många tittar, ingen nappar, sänkningen långt bort", () => {
   assert.equal(r?.typ, "sank");
   assert.equal(r?.franPris, 2400);
   assert.equal(r?.tillPris, 2040);
-  assert.match(r!.skal, /60 har tittat/);
+  assert.match(r!.skal, /60 personer har tittat/);
 });
 
 test("inget sänkförslag när sänkningen ändå är nära, för få tittat, eller intresse finns", () => {
@@ -84,12 +84,14 @@ test("brevet visar rekommendationen med godkänn- och nekaknapp", () => {
   assert.equal(rek.get("j1")?.typ, "sank");
   const f = pris.nyttForslag("j1", "anna@example.se", rek.get("j1")!, NU);
   const brev = byggBrev("anna@example.se", [m], fore, null, NU, 4, { j1: f });
-  assert.match(brev.body, /Vår rekommendation: 60 har tittat/);
+  assert.match(brev.body, /PRISFÖRSLAG: Sänk till 2\s040 kr nu\?/);
+  assert.match(brev.subject, /ett prisförslag väntar/);
   assert.match(brev.body, new RegExp(`Ja, sänk till 2\\s040 kr: https://loopa\\.nu/api/butik/statistikbrev/pris\\?f=${f.id}&t=[\\w-]+&val=ja`));
   assert.match(brev.body, /Nej, följ planen: .*val=nej/);
-  assert.match(brev.html!, /Vår rekommendation/);
+  assert.match(brev.html!, /Prisförslag · ditt svar behövs/);
+  assert.match(brev.html!, /Vi har ett prisförslag för Sjuan/);
   assert.match(brev.html!, /val=ja/);
-  assert.doesNotMatch(byggBrev("anna@example.se", [m], fore, null, NU, 4).html!, /Vår rekommendation/, "utan förslag inget block");
+  assert.doesNotMatch(byggBrev("anna@example.se", [m], fore, null, NU, 4).html!, /Prisförslag/, "utan förslag inget block");
 });
 
 function jobb(pl: Partial<PriceLadder> = {}): ConditionJob {
@@ -111,9 +113,17 @@ function jobb(pl: Partial<PriceLadder> = {}): ConditionJob {
 
 function beroenden(job: ConditionJob, lever = true) {
   const sparade: ConditionJob[] = [];
+  const admin: string[] = [];
   return {
     sparade,
-    d: { getJob: async () => job, persist: async (j: ConditionJob) => void sparade.push(j), annonsenLever: async () => lever, intervallMs: () => 7 * DAG },
+    admin,
+    d: {
+      getJob: async () => job,
+      persist: async (j: ConditionJob) => void sparade.push(j),
+      annonsenLever: async () => lever,
+      intervallMs: () => 7 * DAG,
+      meddelaAdmin: async (amne: string) => void admin.push(amne),
+    },
   };
 }
 
@@ -121,9 +131,10 @@ test("godkänt sänkförslag tidigarelägger sänkningen till nu, en gång", asy
   const job = jobb();
   const f = pris.nyttForslag("j1", "anna@example.se", pris.prisRekommendation(lage(), { ...inget, exponering: 60 }, 0, NU)!, NU);
   pris.sparaForslag([f]);
-  const { d, sparade } = beroenden(job);
+  const { d, sparade, admin } = beroenden(job);
   const u = await pris.besluta(f.id, "ja", NU, d);
   assert.equal(u.ok, true);
+  assert.deepEqual(admin, ["j1: säljaren godkände sänkning till 2\u00a0040 kr"]);
   assert.match(u.text, /sänks till 2\s040 kr/);
   assert.equal(job.priceLadder!.nextDropAt, NU.toISOString());
   assert.equal(sparade.length, 1);
@@ -178,7 +189,9 @@ test("sidan: fel signatur avvisas, GET ändrar ingenting, POST verkställer", as
     assert.equal((await fetch(lank.replace(/t=[^&]+/, "t=fel"))).status, 400);
     const get = await fetch(lank);
     assert.equal(get.status, 200);
-    assert.match(await get.text(), /Sänka priset nu\?/);
+    const sidan = await get.text();
+    assert.match(sidan, /Sänk till 2\s040 kr nu\?/);
+    assert.match(sidan, /val=nej/, "båda svaren går att ge på sidan");
     assert.equal(sparade.length, 0, "GET rör inget");
     const post = await fetch(lank, { method: "POST" });
     assert.equal(post.status, 200);
