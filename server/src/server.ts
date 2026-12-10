@@ -2431,6 +2431,9 @@ const server = http.createServer(async (req, res) => {
         if (segments[2] === "statistikbrev") {
           const { hanteraAvregistrering } = await import("./statistikBrevAvregistrering.js");
           if (await hanteraAvregistrering(req, res, url)) return;
+          // Prisförslagets godkänn/neka-knappar. Beviset är signaturen — se statistikBrevPris.ts.
+          const { hanteraPrisforslag } = await import("./statistikBrevPris.js");
+          if (await hanteraPrisforslag(req, res, url)) return;
         }
         // Läsande vägar: rutnätet, produktsidan, kategorierna, leveransbeskedet.
         if (await handleButikRequest(segments.slice(2), req, res, url)) return;

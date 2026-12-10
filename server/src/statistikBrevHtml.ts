@@ -17,6 +17,7 @@
 
 import type { Jamforelse, Mobel, MobelSumma } from "./statistikBrev.js";
 import { okning } from "./statistikBrev.js";
+import { forslagLankar, knappText, type PrisForslag } from "./statistikBrevPris.js";
 
 const C = {
   bg: "#faf7f1",
@@ -110,8 +111,8 @@ function knapp(text: string, href: string, primar: boolean): string {
 }
 
 /**
- * En mening om vad siffrorna betyder, när de säger något. Bara sådant som följer ur talen — inga råd
- * om pris, för prissättningen sköts av Loopa (priceLadder.ts) och ett brev ska inte säga emot den.
+ * En mening om vad siffrorna betyder, när de säger något. Bara sådant som följer ur talen. Råd om
+ * priset står i ett eget block (`prisBlock`), och bara inom säljarens egen prissteg.
  */
 export function insikt(m: Mobel, s: MobelSumma): string | null {
   const t = m.statistik.tradera;
@@ -189,7 +190,24 @@ function diagram(dagar: Array<{ datum: string; antal: number }>): string {
   </div>`;
 }
 
-function mobelKort(m: Mobel, s: MobelSumma, f: MobelSumma | null, sedan: string, nu: Date): string {
+/**
+ * Rekommendationen om priset, med två knappar. Knapparna öppnar en sida där säljaren bekräftar —
+ * en länk i ett mejl får aldrig ändra något på egen hand (se statistikBrevPris.ts).
+ */
+export function prisBlock(pf: PrisForslag | undefined): string {
+  if (!pf) return "";
+  const lankar = forslagLankar(pf.id);
+  if (!lankar) return "";
+  const k = knappText(pf);
+  return `<div style="margin-top:16px;padding:16px;border-radius:14px;border:1px solid ${C.border};background:${C.field};">
+    <div style="font-size:12px;line-height:16px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:${C.accent};">Vår rekommendation</div>
+    <div style="font-size:14px;line-height:20px;color:${C.ink};padding-top:6px;">${esc(pf.skal)}</div>
+    <div style="padding-top:14px;">${knapp(k.ja, lankar.ja, true)}<span style="display:inline-block;width:8px;"></span>${knapp(k.nej, lankar.nej, false)}</div>
+    <div style="font-size:12px;line-height:16px;color:${C.muted};padding-top:10px;">Du bekräftar på nästa sida. Svarar du inte händer ingenting — priset följer din plan.</div>
+  </div>`;
+}
+
+function mobelKort(m: Mobel, s: MobelSumma, f: MobelSumma | null, sedan: string, nu: Date, pf?: PrisForslag): string {
   const t = m.statistik.tradera;
   const b = m.statistik.blocket;
   const tAktuell = t ? (t.annonser.find((a) => a.aktuell) ?? t.annonser[0]) : null;
@@ -251,7 +269,7 @@ function mobelKort(m: Mobel, s: MobelSumma, f: MobelSumma | null, sedan: string,
   return `<tr><td style="padding:0 0 16px;">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:${C.surface};border:1px solid ${C.border};border-radius:18px;">
       ${bild}
-      <tr><td style="padding:20px 20px 22px;">${huvud}${forklaring(sedan)}${kanaler}${diagram(perDag(m, nu))}${insiktsrad}${knappar}</td></tr>
+      <tr><td style="padding:20px 20px 22px;">${huvud}${forklaring(sedan)}${kanaler}${diagram(perDag(m, nu))}${insiktsrad}${prisBlock(pf)}${knappar}</td></tr>
     </table>
   </td></tr>`;
 }
@@ -286,6 +304,8 @@ export function byggHtml(opt: {
   /** Signerad avregistreringslänk. Utan den: "svara på mejlet". */
   avregistreraUrl?: string | null;
   nu?: Date;
+  /** Prisförslagen per jobb-id. */
+  forslag?: Record<string, PrisForslag>;
 }): string {
   const { mobler, summor, jamfor, kanaler, profilUrl } = opt;
   const nu = opt.nu ?? new Date();
@@ -325,7 +345,7 @@ export function byggHtml(opt: {
     antal === 1 ? esc(mobler[0].titel) : `dina ${antal} möbler`
   }.`;
 
-  const kortHtml = mobler.map((m, i) => mobelKort(m, summor[i], jamfor.perMobel[m.jobId] ?? null, sedan, nu)).join("");
+  const kortHtml = mobler.map((m, i) => mobelKort(m, summor[i], jamfor.perMobel[m.jobId] ?? null, sedan, nu, opt.forslag?.[m.jobId])).join("");
 
   return `<!doctype html>
 <html lang="sv">

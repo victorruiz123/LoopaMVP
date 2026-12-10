@@ -50,6 +50,7 @@ import type { ConditionJob } from "./types.js";
 import { byggHtml } from "./statistikBrevHtml.js";
 import { publicCardFor } from "./publicCard.js";
 import { loopaIdFor } from "./loopaId.js";
+import { forslagLankar, knappText, nyttForslag, prisLageFor, prisRekommendation, sparaForslag, type PrisForslag, type PrisLage } from "./statistikBrevPris.js";
 
 // ---------------------------------------------------------------------------
 // Form
@@ -73,6 +74,8 @@ export interface Mobel {
   bildUrl?: string | null;
   /** Möbelns publika kort (/c/LP-…), absolut adress. */
   kortUrl?: string | null;
+  /** Prisstegens läge, för prisförslaget. Null utan steg. */
+  pris?: PrisLage | null;
 }
 
 interface SenastSkickat {
@@ -242,7 +245,7 @@ export function grupperaPaSaljare(jobs: ConditionJob[], nu = new Date(), salda: 
     if (!harTradera && !harBlocket) continue;
     if (arSald(job, statistik, salda)) continue;
     const lista = ut.get(epost) ?? [];
-    lista.push({ jobId: job.id, titel: titelFor(job), statistik, ...publikaAdresser(job) });
+    lista.push({ jobId: job.id, titel: titelFor(job), statistik, pris: prisLageFor(job), ...publikaAdresser(job) });
     ut.set(epost, lista);
   }
   return ut;
@@ -422,6 +425,33 @@ function profilLank(): string | null {
   return base ? `${base}/butik/profil` : null;
 }
 
+/**
+ * Prisförslagen för brevets möbler, ett per möbel som har något att föreslå (statistikBrevPris.ts).
+ * Intresset räknas som det NYA sedan jämförelsen — samma tal som lapparna i brevet. Ren.
+ */
+export function prisRekommendationer(mobler: Mobel[], fore: SenastSkickat | null, nu: Date, dagar: number) {
+  const jamfor = jamforelseFor(mobler, fore, nu, dagar);
+  const ut = new Map<string, NonNullable<ReturnType<typeof prisRekommendation>>>();
+  for (const m of mobler) {
+    const s = summaFor(m.statistik);
+    const f = jamfor.perMobel[m.jobId];
+    const ny = (k: keyof MobelSumma, vaxer: boolean) => Math.max(0, okning(s[k], f?.[k], vaxer) ?? 0);
+    const r = prisRekommendation(
+      m.pris,
+      {
+        exponering: ny("traderaVisningar", true) + ny("blocketKlick", true),
+        kontakter: ny("blocketKontakter", true),
+        sparade: ny("traderaBevakare", false) + ny("blocketFavoriter", false),
+        bud: ny("traderaBud", false),
+      },
+      s.traderaBud ?? 0,
+      nu,
+    );
+    if (r) ut.set(m.jobId, r);
+  }
+  return ut;
+}
+
 /** Brevet till en säljare. Ren: allt kommer in som argument. */
 export function byggBrev(
   epost: string,
@@ -430,6 +460,8 @@ export function byggBrev(
   fornamn: string | null = null,
   nu = new Date(),
   dagar = brevDagar() || 4,
+  /** Prisförslagen per jobb-id, med id för länkarna. */
+  forslag: Record<string, PrisForslag> = {},
 ): Letter {
   const jamfor = jamforelseFor(mobler, fore, nu, dagar);
   const sedan = kortDag(jamfor.at);
@@ -475,6 +507,13 @@ export function byggBrev(
       const besokare = b.annonser.reduce<number | null>((n, a) => (a.besokare === null ? n : (n ?? 0) + a.besokare), null);
       if (besokare !== null) rader.push(`  Besökare: ${tal(besokare)}`);
     }
+
+    const pf = forslag[m.jobId];
+    const lankar = pf ? forslagLankar(pf.id) : null;
+    if (pf && lankar) {
+      const k = knappText(pf);
+      rader.push("", `Vår rekommendation: ${pf.skal}`, `  ${k.ja}: ${lankar.ja}`, `  ${k.nej}: ${lankar.nej}`);
+    }
   }
 
   rader.push("");
@@ -490,7 +529,7 @@ export function byggBrev(
   );
 
   const subject = antal === 1 ? `Så går det för ${mobler[0].titel}` : `Så går det för dina ${antal} möbler`;
-  const html = byggHtml({ mobler, summor: mobler.map((m) => summaFor(m.statistik)), jamfor, dagar, kanaler, profilUrl: lank, fornamn, avregistreraUrl: avreg, nu });
+  const html = byggHtml({ mobler, summor: mobler.map((m) => summaFor(m.statistik)), jamfor, dagar, kanaler, profilUrl: lank, fornamn, avregistreraUrl: avreg, nu, forslag });
   const headers = avregistreringsHuvuden(avreg);
   return { to: epost, subject, body: rader.join("\n"), html, kind: "statistikbrev", ...(avreg ? { headers } : {}) };
 }
@@ -602,14 +641,22 @@ export function skickaStatistikBrev(
           continue;
         }
       }
-      const brev = byggBrev(epost, mobler, fore, namn.get(epost) ?? null, nu);
+      const brevdagar = brevDagar() || 4;
+      const rek = prisRekommendationer(mobler, fore, nu, brevdagar);
+      const forslagFor = (till: string, prov: boolean) =>
+        Object.fromEntries([...rek].map(([jobId, r]) => [jobId, nyttForslag(jobId, till, r, nu, prov)]));
+      const forslag = forslagFor(epost, false);
+      const brev = byggBrev(epost, mobler, fore, namn.get(epost) ?? null, nu, brevdagar, forslag);
       if (opt.provTill) {
         // Byggt för provadressen, så avregistreringslänken och List-Unsubscribe pekar på den och
-        // aldrig på kunden vars möbler brevet lånar.
-        const egen = byggBrev(opt.provTill, mobler, fore, namn.get(epost) ?? null, nu);
+        // aldrig på kunden vars möbler brevet lånar. Prisförslagen är märkta prov: länkarna visar
+        // sidan men ändrar aldrig kundens pris.
+        const provForslag = forslagFor(opt.provTill, true);
+        const egen = byggBrev(opt.provTill, mobler, fore, namn.get(epost) ?? null, nu, brevdagar, provForslag);
         const prov = { ...egen, subject: `[PROV] ${egen.subject}`, kind: "statistikbrev-prov" };
         opt.forhandsgranska?.(prov);
         const ok = await sendLetter(prov);
+        if (ok && !opt.forhandsgranska) sparaForslag(Object.values(provForslag));
         return { skickade: ok ? 1 : 0, fel: ok ? 0 : 1, hoppade: 0, detalj: ok ? `Provbrev skickat till ${opt.provTill} (byggt av ${mobler.length} ${mobler.length === 1 ? "möbel" : "möbler"}).` : `Provbrevet till ${opt.provTill} föll — se loggen ovan.` };
       }
       if (opt.forhandsgranska) {
@@ -619,6 +666,11 @@ export function skickaStatistikBrev(
       }
       if (skickade + fel > 0 && PAUS_MS > 0) await new Promise((r) => setTimeout(r, PAUS_MS));
       if (await sendLetter(brev)) {
+        try {
+          sparaForslag(Object.values(forslag));
+        } catch (err) {
+          console.warn(`[statistikbrev] prisförslagen till ${epost} gick inte att spara: ${err instanceof Error ? err.message : String(err)}`);
+        }
         lager[epost] = { at: nu.toISOString(), perMobel: Object.fromEntries(mobler.map((m) => [m.jobId, behallForra(summaFor(m.statistik), fore?.perMobel[m.jobId])])) };
         skrivLager(lager);
         skickade++;
