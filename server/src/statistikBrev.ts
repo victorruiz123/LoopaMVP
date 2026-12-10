@@ -664,7 +664,15 @@ export function skickaStatistikBrev(
         const prov = { ...egen, subject: `[PROV] ${egen.subject}`, kind: "statistikbrev-prov" };
         opt.forhandsgranska?.(prov);
         const ok = await sendLetter(prov);
-        if (ok && !opt.forhandsgranska) sparaForslag(Object.values(provForslag));
+        // Provbrevet gick iväg på riktigt (terminalen skickar med `forhandsgranska` bara för att skriva ut
+        // det), så länkarna i det ska fungera. Förslagen är märkta prov och ändrar aldrig något.
+        if (ok) {
+          try {
+            sparaForslag(Object.values(provForslag));
+          } catch (err) {
+            console.warn(`[statistikbrev] provbrevets prisförslag gick inte att spara: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
         return { skickade: ok ? 1 : 0, fel: ok ? 0 : 1, hoppade: 0, detalj: ok ? `Provbrev skickat till ${opt.provTill} (byggt av ${mobler.length} ${mobler.length === 1 ? "möbel" : "möbler"}).` : `Provbrevet till ${opt.provTill} föll — se loggen ovan.` };
       }
       if (opt.forhandsgranska) {
