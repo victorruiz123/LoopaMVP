@@ -577,6 +577,20 @@ export function konfigVarningar(): string[] {
 
 const PAUS_MS = Number(process.env.STATISTIK_BREV_PAUS_MS ?? 1500);
 
+/**
+ * Sparar brevets prisförslag innan brevet går. Falskt om det inte gick — då ska brevet inte gå, för
+ * knappar som leder till "förslaget finns inte" är värre än ett brev en omgång senare.
+ */
+function sparatForst(forslag: Record<string, PrisForslag>, till: string): boolean {
+  try {
+    sparaForslag(Object.values(forslag));
+    return true;
+  } catch (err) {
+    console.warn(`[statistikbrev] prisförslagen till ${till} gick inte att spara, brevet väntar: ${err instanceof Error ? err.message : String(err)}`);
+    return false;
+  }
+}
+
 let pagar: Promise<BrevUtfall> | null = null;
 
 /**
@@ -663,16 +677,10 @@ export function skickaStatistikBrev(
         const egen = byggBrev(opt.provTill, mobler, fore, namn.get(epost) ?? null, nu, brevdagar, provForslag);
         const prov = { ...egen, subject: `[PROV] ${egen.subject}`, kind: "statistikbrev-prov" };
         opt.forhandsgranska?.(prov);
-        const ok = await sendLetter(prov);
-        // Provbrevet gick iväg på riktigt (terminalen skickar med `forhandsgranska` bara för att skriva ut
+        // Provbrevet går iväg på riktigt (terminalen skickar med `forhandsgranska` bara för att skriva ut
         // det), så länkarna i det ska fungera. Förslagen är märkta prov och ändrar aldrig något.
-        if (ok) {
-          try {
-            sparaForslag(Object.values(provForslag));
-          } catch (err) {
-            console.warn(`[statistikbrev] provbrevets prisförslag gick inte att spara: ${err instanceof Error ? err.message : String(err)}`);
-          }
-        }
+        if (!sparatForst(provForslag, opt.provTill)) return { skickade: 0, fel: 1, hoppade: 0, detalj: "Provbrevets prisförslag gick inte att spara — inget skickat." };
+        const ok = await sendLetter(prov);
         return { skickade: ok ? 1 : 0, fel: ok ? 0 : 1, hoppade: 0, detalj: ok ? `Provbrev skickat till ${opt.provTill} (byggt av ${mobler.length} ${mobler.length === 1 ? "möbel" : "möbler"}).` : `Provbrevet till ${opt.provTill} föll — se loggen ovan.` };
       }
       if (opt.forhandsgranska) {
@@ -681,12 +689,13 @@ export function skickaStatistikBrev(
         continue;
       }
       if (skickade + fel > 0 && PAUS_MS > 0) await new Promise((r) => setTimeout(r, PAUS_MS));
+      // Förslagen sparas FÖRE brevet, så att knapparna fungerar i samma stund som brevet kommer fram.
+      // Ett förslag i ett brev som sedan föll är ofarligt: ingen har länken, och det rensas bort.
+      if (!sparatForst(forslag, epost)) {
+        fel++;
+        continue;
+      }
       if (await sendLetter(brev)) {
-        try {
-          sparaForslag(Object.values(forslag));
-        } catch (err) {
-          console.warn(`[statistikbrev] prisförslagen till ${epost} gick inte att spara: ${err instanceof Error ? err.message : String(err)}`);
-        }
         lager[epost] = { at: nu.toISOString(), perMobel: Object.fromEntries(mobler.map((m) => [m.jobId, behallForra(summaFor(m.statistik), fore?.perMobel[m.jobId])])) };
         skrivLager(lager);
         skickade++;

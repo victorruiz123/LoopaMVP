@@ -111,7 +111,7 @@ function jobb(pl: Partial<PriceLadder> = {}): ConditionJob {
   return { id: "j1", priceLadder: ladder } as unknown as ConditionJob;
 }
 
-function beroenden(job: ConditionJob, lever = true) {
+function beroenden(job: ConditionJob, lever = true, bud = false) {
   const sparade: ConditionJob[] = [];
   const admin: string[] = [];
   return {
@@ -122,6 +122,7 @@ function beroenden(job: ConditionJob, lever = true) {
       persist: async (j: ConditionJob) => void sparade.push(j),
       annonsenLever: async () => lever,
       intervallMs: () => 7 * DAG,
+      harBud: async () => bud,
       meddelaAdmin: async (amne: string) => void admin.push(amne),
     },
   };
@@ -200,4 +201,36 @@ test("sidan: fel signatur avvisas, GET ändrar ingenting, POST verkställer", as
   } finally {
     server.close();
   }
+});
+
+test("bud som kommit efter brevet: ett ja sänker inte", async () => {
+  const job = jobb();
+  const f = pris.nyttForslag("j1", "anna@example.se", pris.prisRekommendation(lage(), { ...inget, exponering: 60 }, 0, NU)!, NU);
+  pris.sparaForslag([f]);
+  const { d, sparade } = beroenden(job, true, true);
+  const u = await pris.besluta(f.id, "ja", NU, d);
+  assert.equal(u.ok, false);
+  assert.match(u.text, /bud/);
+  assert.equal(sparade.length, 0);
+  assert.equal(job.priceLadder!.nextDropAt, om(5));
+});
+
+test("ett svar raderar inte förslag som sparats under tiden (kvällens utskick)", async () => {
+  const job = jobb();
+  const rek = pris.prisRekommendation(lage(), { ...inget, exponering: 60 }, 0, NU)!;
+  const f = pris.nyttForslag("j1", "anna@example.se", rek, NU);
+  pris.sparaForslag([f]);
+  const annan = pris.nyttForslag("j2", "bo@example.se", rek, NU);
+  const { d } = beroenden(job);
+  // Ett annat förslag sparas medan svaret väntar på jobbet.
+  const u = await pris.besluta(f.id, "ja", NU, {
+    ...d,
+    getJob: async () => {
+      pris.sparaForslag([annan]);
+      return job;
+    },
+  });
+  assert.equal(u.ok, true);
+  assert.ok(pris.hamtaForslag(annan.id), "det andra förslaget finns kvar");
+  assert.ok(pris.hamtaForslag(f.id)?.beslut, "svaret är bokfört");
 });

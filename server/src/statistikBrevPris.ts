@@ -289,6 +289,8 @@ export interface PrisBeroenden {
   persist: (job: ConditionJob) => Promise<void>;
   annonsenLever: (job: ConditionJob) => Promise<boolean>;
   intervallMs: () => number;
+  /** Har möbeln bud eller är den såld på Tradera, enligt robotarnas senaste avläsning? */
+  harBud: (job: ConditionJob) => Promise<boolean>;
   /** Ett kort brev till admin om säljarens beslut. Får falla utan att beslutet faller. */
   meddelaAdmin: (amne: string, text: string) => Promise<void>;
 }
@@ -301,6 +303,11 @@ async function standardBeroenden(): Promise<PrisBeroenden> {
     persist: js.persist,
     annonsenLever: pl.annonsenLever,
     intervallMs: pl.dropIntervalMs,
+    harBud: async (job) => {
+      const { statistikFor } = await import("./kanalStatistik.js");
+      const t = statistikFor(job, new Date()).tradera;
+      return (t?.annonser ?? []).some((a) => a.aktuell && (a.bud > 0 || a.status === "Sold"));
+    },
     meddelaAdmin: async (subject, body) => {
       const { adminEmails } = await import("./admin.js");
       const { sendLetter } = await import("./efterlysning/notify.js");
@@ -333,9 +340,13 @@ async function beslutaNu(id: string, val: "ja" | "nej", nu: Date, b?: Partial<Pr
   }
   if (nu.getTime() > Date.parse(f.giltigTill)) return { ok: false, text: "Förslaget har gått ut. Nästa brev har ett nytt, om det finns något att föreslå." };
 
+  // Filen läses om precis före skrivningen: mellan läsningen ovan och hit kan kvällens utskick ha
+  // sparat nya förslag, och att skriva tillbaka den gamla läsningen hade raderat dem — och gjort de
+  // säljarnas knappar döda.
   const bokfor = () => {
-    l[id] = { ...f, beslut: { val, at: nu.toISOString() } };
-    skrivLager(l, nu.getTime());
+    const farsk = lasLager();
+    farsk[id] = { ...(farsk[id] ?? f), beslut: { val, at: nu.toISOString() } };
+    skrivLager(farsk, nu.getTime());
   };
 
   if (f.prov) {
@@ -360,6 +371,11 @@ async function beslutaNu(id: string, val: "ja" | "nej", nu: Date, b?: Partial<Pr
     return { ok: false, text: `Priset har ändrats sedan brevet (nu ${kr(Math.round(ladder.currentPrice))}), så förslaget gäller inte längre. Ingenting har ändrats.` };
   }
   if (Object.keys(ladder.omlaggning ?? {}).length > 0) return { ok: false, text: "Annonsen läggs om just nu. Försök igen om en stund." };
+  // Bud som kommit efter brevet: då är en sänkning fel för säljaren (och Tradera tillåter den inte).
+  if (f.typ === "sank" && (await d.harBud(job))) {
+    bokfor();
+    return { ok: false, text: `Goda nyheter — det har kommit bud på Tradera sedan brevet. Vi låter priset ligga kvar på ${kr(f.franPris)}.` };
+  }
 
   if (f.typ === "sank") {
     // Veckans sänkning, tidigarelagd: prisstegens varv tar den inom en kvart (priceLadder.ts tickPriceLadders).
@@ -390,7 +406,7 @@ async function beslutaNu(id: string, val: "ja" | "nej", nu: Date, b?: Partial<Pr
     ok: true,
     text:
       f.typ === "sank"
-        ? `Klart! Priset sänks till ${kr(f.tillPris)} inom en kvart, på alla marknadsplatser där möbeln ligger ute.`
+        ? `Klart! Priset sänks till ${kr(f.tillPris)} inom en kvart, och vi uppdaterar annonserna på marknadsplatserna åt dig strax därefter.`
         : `Klart! Priset ligger kvar på ${kr(f.franPris)}. Nästa sänkning blir den ${dag(ladder.nextDropAt)}.`,
   };
 }
