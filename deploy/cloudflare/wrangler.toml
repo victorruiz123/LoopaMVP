@@ -245,12 +245,23 @@ zone_name = "loopa.nu"
 pattern = "loopa.nu/api/efterlysning/*"
 zone_name = "loopa.nu"
 
+# Gästtoken och flytten av gästens jobb till kontot (/api/guest, /api/guest/claim). Utan rutten
+# svarade marknadssajten 405, och varje utloggad uppladdning på loopa.nu föll (nov–dec 2026).
+[[routes]]
+pattern = "loopa.nu/api/guest*"
+zone_name = "loopa.nu"
+
 [[routes]]
 pattern = "loopa.nu/api/jobs*"
 zone_name = "loopa.nu"
 
 [[routes]]
 pattern = "loopa.nu/api/price*"
+zone_name = "loopa.nu"
+
+# Googles AI-läge för identifieringen. Utan rutten föll klienten tillbaka på serverns egen sökning.
+[[routes]]
+pattern = "loopa.nu/api/serpapi*"
 zone_name = "loopa.nu"
 
 # Startsidans chatt ("Hur fungerar det?"). Den enda av klientens tio API-namnrymder som saknades
