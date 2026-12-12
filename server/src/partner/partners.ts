@@ -48,6 +48,7 @@ export const PARTNERS: Record<string, Partner> = {
   globalflytt: { slug: "globalflytt", namn: "Global Flytt", utanProvision: true },
   skandiamaklarna: { slug: "skandiamaklarna", namn: "Skandiamäklarna", utanProvision: false },
   massproductions: { slug: "massproductions", namn: "Massproductions", utanProvision: false, kampanj: "massproduction" },
+  maklarringen: { slug: "maklarringen", namn: "Mäklarringen", utanProvision: false },
 };
 
 /** Partnern bakom en slug, eller null. Förlåtande mot versaler och mellanslag, inte mot något annat. */

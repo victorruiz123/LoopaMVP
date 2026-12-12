@@ -19,6 +19,7 @@
 
 import globalflyttLogga from "../assets/partner/globalflytt.png";
 import skandiamaklarnaLogga from "../assets/partner/skandiamaklarna.png";
+import maklarringenLogga from "../assets/partner/maklarringen.png";
 
 export interface Partner {
   slug: string;
@@ -52,6 +53,7 @@ const PARTNERS: Record<string, Partner> = {
   globalflytt: { slug: "globalflytt", namn: "Global Flytt", logga: globalflyttLogga, utanProvision: true },
   skandiamaklarna: { slug: "skandiamaklarna", namn: "Skandiamäklarna", logga: skandiamaklarnaLogga, utanProvision: false },
   massproductions: { slug: "massproductions", namn: "Massproductions", logga: null, ordmarke: "MASSPRODUCTIONS", utanProvision: false, kampanj: "massproduction", forstaMarke: "Massproductions" },
+  maklarringen: { slug: "maklarringen", namn: "Mäklarringen", logga: maklarringenLogga, utanProvision: false },
 };
 
 /** Partnern bakom en slug, för panelens märkning. Null för en okänd slug. */

@@ -172,3 +172,21 @@ test("klienten känner igen kampanjkoden och sätter Massproductions först i m�
   const brands = readFileSync(path.join(import.meta.dirname, "..", "web", "src", "lib", "brands.ts"), "utf8");
   assert.match(brands, /name: "Massproductions"/, "forstaMarke måste vara stavat som i märkeslistan");
 });
+
+// ─── Mäklarringen: en spårlänk som Skandiamäklarnas ───────────────────────────────────────────
+
+test("Mäklarringen är en spårlänk på loopa.nu/p/maklarringen, med besök som räknas", async () => {
+  const p = partnerFor("maklarringen");
+  assert.equal(p?.namn, "Mäklarringen");
+  assert.equal(p?.utanProvision, false, "vanliga villkor, inte 0 %");
+  assert.ok(KLIENTHANDELSER.has("partner_besok_maklarringen"));
+  const { partnerLank } = await import("../server/src/partner/partners.js");
+  const fore = { r: process.env.REFERRAL_LINK_BASE, l: process.env.LOOPA_PUBLIC_URL };
+  delete process.env.REFERRAL_LINK_BASE;
+  process.env.LOOPA_PUBLIC_URL = "https://loopa.nu";
+  assert.equal(partnerLank("maklarringen"), "https://loopa.nu/p/maklarringen");
+  process.env.REFERRAL_LINK_BASE = fore.r ?? "";
+  if (fore.l === undefined) delete process.env.LOOPA_PUBLIC_URL; else process.env.LOOPA_PUBLIC_URL = fore.l;
+  const klient = readFileSync(path.join(import.meta.dirname, "..", "web", "src", "lib", "partner.ts"), "utf8");
+  assert.match(klient, /maklarringen: \{ slug: "maklarringen"[^}]*utanProvision: false/, "klienten måste känna igen samma slug");
+});
