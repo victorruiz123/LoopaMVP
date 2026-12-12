@@ -55,7 +55,7 @@ export default function AdminPartnerScreen({ slug, onOpenAd }: { slug: string; o
   return (
     <div className="admin-flik">
       <p className="admin-lede">
-        Säljare som kommit via {partner.namn}s länk. De ser "loopa × {partner.namn}" i startsidans topplist och säljer
+        Säljare som kommit via {partner.namn}{partner.namn.endsWith("s") ? "" : "s"} länk. De ser "loopa × {partner.namn}" i startsidans topplist och säljer
         på vanliga villkor — länken märker besöket och möblerna.
       </p>
 

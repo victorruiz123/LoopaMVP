@@ -7,8 +7,9 @@
  * TVÅ SORTERS PARTNER. Global Flytt har lovat sina kunder 0 kr i avgift: startsidan visar deras logga
  * och villkoren blir 0 %. Skandiamäklarna är en SPÅRLÄNK: startsidans topplist visar "loopa × Skandiamäklarna"
  * men samma text och samma villkor som vanligt, och annonserna och besöken räknas i panelen (fliken
- * Skandiamäklarna). Allt som ändrar vad säljaren ser eller betalar grindas på
- * `utanProvision`.
+ * Skandiamäklarna). Massproductions är också en spårlänk, men på den kampanjlänk som redan låg ute
+ * (loopa.nu/k/massproduction, se `kampanj`) — och där står deras märke först i märkesvalet. Allt som
+ * ändrar vad säljaren ser eller betalar grindas på `utanProvision`.
  *
  * SKILT FRÅN BÅDA PROGRAMMEN. En inbjudan (referral/) ger EN gratisförsäljning till den som bjöd in,
  * affiliate (affiliate/) ger den som värvade 5 %. En partner ger ingen något — det är säljaren som
@@ -35,11 +36,18 @@ export interface Partner {
    * säljaren ser och betalar exakt som utan länken.
    */
   utanProvision: boolean;
+  /**
+   * Partnern har redan en tryckt kampanjlänk (loopa.nu/k/<kod>, data/kampanjer.ts) och får ingen ny
+   * /p/-länk: klienten känner igen kampanjkoden som partnern, och panelen visar den länken. /p/<slug>
+   * fungerar ändå, men det är inte den som delas.
+   */
+  kampanj?: string;
 }
 
 export const PARTNERS: Record<string, Partner> = {
   globalflytt: { slug: "globalflytt", namn: "Global Flytt", utanProvision: true },
   skandiamaklarna: { slug: "skandiamaklarna", namn: "Skandiamäklarna", utanProvision: false },
+  massproductions: { slug: "massproductions", namn: "Massproductions", utanProvision: false, kampanj: "massproduction" },
 };
 
 /** Partnern bakom en slug, eller null. Förlåtande mot versaler och mellanslag, inte mot något annat. */
@@ -53,7 +61,10 @@ export function partnerFor(raw: unknown): Partner | null {
  * (referral/kod.ts), så att den går att öppna på en telefon också lokalt.
  */
 export function partnerLank(slug: string): string {
-  return `${inbjudningsbas() ?? "https://loopa.nu"}/p/${encodeURIComponent(slug)}`;
+  const bas = inbjudningsbas() ?? "https://loopa.nu";
+  const kampanj = PARTNERS[slug]?.kampanj;
+  if (kampanj) return `${bas}/k/${encodeURIComponent(kampanj)}`;
+  return `${bas}/p/${encodeURIComponent(slug)}`;
 }
 
 /**

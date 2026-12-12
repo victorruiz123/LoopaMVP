@@ -7,7 +7,7 @@ import { fangaInbjudan } from "./lib/referral";
 import { fangaAffiliate } from "./lib/affiliate";
 import { fangaKalla } from "./lib/besok";
 import { fangaInternFlagga } from "./lib/intern";
-import { fangaPartner } from "./lib/partner";
+import { fangaPartner, fangaPartnerKampanj } from "./lib/partner";
 import { LanguageProvider } from "./lib/i18n";
 import "./styles.css";
 
@@ -18,6 +18,8 @@ initViewMode();
 // Se lib/besok.ts.
 // Före källan: en enhet som just märkts som vår ska inte skicka sin första landning.
 fangaInternFlagga();
+// En kampanjlänk som är en partners (loopa.nu/k/massproduction), innan fangaKalla städar adressen.
+fangaPartnerKampanj();
 fangaKalla();
 // Inbjudningskoden ur ?ref=, sparad i 30 dagar. Före render, så att ingen vy hinner läsa adressen med
 // koden kvar i. Se lib/referral.ts.

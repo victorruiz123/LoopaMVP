@@ -725,6 +725,8 @@ body {
 .home-wordmark-par { display: inline-flex; align-items: center; gap: 12px; }
 .home-wordmark-x { font-size: 20px; font-weight: 300; color: var(--muted); line-height: 1; }
 .home-wordmark-par img { height: 22px; width: auto; display: block; transform: translateY(2px); }
+/* Ordmärket som text (Massproductions): fet grotesk i versaler, i loggans höjd. */
+.home-wordmark-ord { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-weight: 900; font-size: 19px; letter-spacing: -0.01em; line-height: 1; color: var(--ink); white-space: nowrap; transform: translateY(2px); }
 /* Telefonen: loggan och profilen på första raden, flikarna på en egen rad under — annars ryms
    inte "loopa × partner" bredvid flikarna i mitten. */
 @media (max-width: 899px) {
@@ -734,6 +736,7 @@ body {
   .home-wordmark-par { gap: 9px; }
   .home-wordmark-x { font-size: 16px; }
   .home-wordmark-par img { height: 17px; }
+  .home-wordmark-ord { font-size: 15px; }
 }
 .home-ingress {
   margin: 14px 0 0; font-size: var(--fs-base); line-height: 1.45; color: var(--muted);

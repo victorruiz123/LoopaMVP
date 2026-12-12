@@ -134,8 +134,19 @@ export default function HomeScreen({
    */
   const [partner] = useState(() => {
     const p = sparadPartner();
-    return p?.logga ? { ...p, logga: p.logga } : null;
+    return p && (p.logga || p.ordmarke) ? p : null;
   });
+
+  /**
+   * Partnerns eget märke först i rutnätet (Massproductions på deras länk). Bara för den här
+   * besökaren: alla andra ser skyltningens vanliga ordning.
+   */
+  const marken = useMemo(() => {
+    const forsta = partner?.forstaMarke;
+    if (!forsta) return ALL_BRANDS;
+    const namn = ALL_BRANDS.find((n) => fold(n) === fold(forsta)) ?? forsta;
+    return [namn, ...ALL_BRANDS.filter((n) => fold(n) !== fold(forsta))];
+  }, [partner]);
 
   /**
    * Förifyllningen från affären, hämtad en gång.
@@ -161,11 +172,11 @@ export default function HomeScreen({
 
   const shown = useMemo(() => {
     const q = fold(query);
-    if (!q) return ALL_BRANDS;
-    const hits = ALL_BRANDS.filter((n) => fold(n).includes(q));
+    if (!q) return marken;
+    const hits = marken.filter((n) => fold(n).includes(q));
     hits.sort((a, b) => Number(!fold(a).startsWith(q)) - Number(!fold(b).startsWith(q)));
     return hits;
-  }, [query]);
+  }, [query, marken]);
 
   const typed = query.trim();
   const exact = shown.some((n) => fold(n) === fold(typed));
@@ -198,7 +209,11 @@ export default function HomeScreen({
           <span className="home-wordmark-par" aria-label={`loopa × ${partner.namn}`}>
             <span className="home-wordmark">loopa</span>
             <span className="home-wordmark-x" aria-hidden>×</span>
-            <img src={partner.logga} alt={partner.namn} />
+            {partner.logga ? (
+              <img src={partner.logga} alt={partner.namn} />
+            ) : (
+              <span className="home-wordmark-ord">{partner.ordmarke}</span>
+            )}
           </span>
         ) : (
           <span className="home-wordmark">loopa</span>
@@ -238,7 +253,7 @@ export default function HomeScreen({
             <div className="partner-lockup" aria-label={`loopa × ${partner.namn}`}>
               <span className="home-wordmark">loopa</span>
               <span className="partner-lockup-x" aria-hidden>×</span>
-              <img className="partner-lockup-logga" src={partner.logga} alt={partner.namn} />
+              <img className="partner-lockup-logga" src={partner.logga ?? undefined} alt={partner.namn} />
             </div>
             <h1 className="home-rubrik">
               {t("Låt")} <span className="home-rubrik-loopa">loopa</span> {t("sälja din möbel.")}

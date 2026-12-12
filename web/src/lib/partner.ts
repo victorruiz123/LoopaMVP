@@ -33,12 +33,25 @@ export interface Partner {
    * och vanlig text; länken märker besöket och möblerna för panelen, och visar loggan om den finns.
    */
   utanProvision: boolean;
+  /**
+   * Ordmärket som text, när det inte finns någon logga som bild (Massproductions). Ritas i topplisten
+   * på loggans plats, i versaler och fet stil.
+   */
+  ordmarke?: string;
+  /**
+   * Märket som står FÖRST i startsidans märkesval för den som kom via länken (Massproductions). Bara
+   * för den här partnerns besökare — för alla andra är ordningen den vanliga.
+   */
+  forstaMarke?: string;
+  /** Den befintliga kampanjkoden (loopa.nu/k/<kod>) som räknas som partnerns länk. Se fangaPartnerKampanj. */
+  kampanj?: string;
 }
 
 /** Samma lista som servern (server/src/partner/partners.ts), med loggan som servern inte behöver. */
 const PARTNERS: Record<string, Partner> = {
   globalflytt: { slug: "globalflytt", namn: "Global Flytt", logga: globalflyttLogga, utanProvision: true },
   skandiamaklarna: { slug: "skandiamaklarna", namn: "Skandiamäklarna", logga: skandiamaklarnaLogga, utanProvision: false },
+  massproductions: { slug: "massproductions", namn: "Massproductions", logga: null, ordmarke: "MASSPRODUCTIONS", utanProvision: false, kampanj: "massproduction", forstaMarke: "Massproductions" },
 };
 
 /** Partnern bakom en slug, för panelens märkning. Null för en okänd slug. */
@@ -106,5 +119,27 @@ export function fangaPartner(): void {
     window.history.replaceState(window.history.state, "", "/" + url.search + url.hash);
   } catch {
     // Ingen adress att läsa, eller ingen historik att skriva. Inget att fånga.
+  }
+}
+
+/**
+ * Partnern ur en kampanjlänk: loopa.nu/k/massproduction (eller /salj/massproduction) är
+ * Massproductions länk, tryckt och delad innan partnerlänkarna fanns.
+ *
+ * FÖRE fangaKalla, och därför LÄMNAS ADRESSEN ORÖRD: fangaKalla läser kampanjkoden ur sökvägen för
+ * kanalmätningen och städar sedan adressen själv. Här sätts bara cookien och besöket räknas för
+ * partnerns flik i panelen. Servern har redan omdirigerat versaler och alias till den exakta koden.
+ */
+export function fangaPartnerKampanj(): void {
+  try {
+    const url = new URL(window.location.href);
+    const kod = (/^\/(?:k|salj)\/([^/]+)\/?$/.exec(url.pathname)?.[1] ?? url.searchParams.get("k") ?? "").toLowerCase();
+    if (!kod) return;
+    const partner = Object.values(PARTNERS).find((p) => p.kampanj === kod);
+    if (!partner) return;
+    skrivCookie(partner.slug);
+    raknaBesok(partner.slug);
+  } catch {
+    // Ingen adress att läsa. Kampanjen räknas ändå av fangaKalla.
   }
 }

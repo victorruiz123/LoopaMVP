@@ -26,7 +26,7 @@ const KUNDRESA_FLIKAR = ["laget", "oversikt", "saljflode", "ingangar", "varifran
 type KundresaFlik = (typeof KUNDRESA_FLIKAR)[number];
 const arKundresa = (f: AdminFlik): f is KundresaFlik => (KUNDRESA_FLIKAR as readonly string[]).includes(f);
 
-export type AdminFlik = KundresaFlik | "annonser" | "anvandare" | "uppladdning" | "tradera" | "ordrar" | "data" | "efterlysningar" | "feedback" | "utskick" | "facebook" | "robotar" | "skandiamaklarna";
+export type AdminFlik = KundresaFlik | "annonser" | "anvandare" | "uppladdning" | "tradera" | "ordrar" | "data" | "efterlysningar" | "feedback" | "utskick" | "facebook" | "robotar" | "skandiamaklarna" | "massproductions";
 
 /**
  * Panelens flikar, i grupper efter ärende.
@@ -63,6 +63,8 @@ const ADMIN_GRUPPER: Array<{ id: string; namn: string; flikar: Array<{ id: Admin
       { id: "efterlysningar", namn: "Efterlysningar", ikon: SearchIcon },
       // Skandiamäklarnas spårlänk (loopa.nu/p/skandiamaklarna) — se AdminPartnerScreen.
       { id: "skandiamaklarna", namn: "Skandiamäklarna", ikon: UsersIcon },
+      // Massproductions spårlänk, den befintliga kampanjlänken loopa.nu/k/massproduction.
+      { id: "massproductions", namn: "Massproductions", ikon: UsersIcon },
     ],
   },
   {
@@ -212,7 +214,7 @@ export default function AdminScreen({
                     setFlik(f.id);
                   }}
                 >
-                  <f.ikon size={16} /> {f.id === "facebook" || f.id === "skandiamaklarna" ? f.namn : t(f.namn)}
+                  <f.ikon size={16} /> {f.id === "facebook" || f.id === "skandiamaklarna" || f.id === "massproductions" ? f.namn : t(f.namn)}
                   {f.id === "ordrar" && attBoka > 0 && (
                     <span className="admin-flik-notis" title={t("Frakt att boka eller adress att granska")}>{attBoka}</span>
                   )}
@@ -271,8 +273,8 @@ export default function AdminScreen({
         <AdminFacebookScreen onOpenAd={onOpenAdId} />
       ) : flik === "robotar" ? (
         <AdminRobotHalsaScreen />
-      ) : flik === "skandiamaklarna" ? (
-        <AdminPartnerScreen slug="skandiamaklarna" onOpenAd={(rad) => (onOpenAdFran ? onOpenAdFran(rad, "skandiamaklarna") : onOpenAd?.(rad))} />
+      ) : flik === "skandiamaklarna" || flik === "massproductions" ? (
+        <AdminPartnerScreen key={flik} slug={flik} onOpenAd={(rad) => (onOpenAdFran ? onOpenAdFran(rad, flik) : onOpenAd?.(rad))} />
       ) : (
         <>
       <p className="admin-lede">

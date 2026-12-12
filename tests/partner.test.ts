@@ -141,3 +141,34 @@ test("panelen räknar Skandiamäklarnas filmade möbler och annonser var för si
   assert.equal(gf?.utanProvision, true);
   assert.equal(gf?.annonser, lista.rader.filter((r) => r.partner === "globalflytt").length);
 });
+
+// ─── Massproductions: spårlänk på den kampanjlänk som redan låg ute ───────────────────────────
+
+test("Massproductions är en spårlänk, och panelens länk är den tryckta kampanjlänken", () => {
+  const p = partnerFor("massproductions");
+  assert.equal(p?.namn, "Massproductions");
+  assert.equal(p?.utanProvision, false);
+  assert.equal(p?.kampanj, "massproduction");
+  assert.ok(KLIENTHANDELSER.has("partner_besok_massproductions"));
+});
+
+test("Massproductions länk i panelen är loopa.nu/k/massproduction, inte en ny /p/-länk", async () => {
+  const { partnerLank } = await import("../server/src/partner/partners.js");
+  const { FASTA_KAMPANJER } = await import("../server/src/data/kampanjer.js");
+  const fore = { r: process.env.REFERRAL_LINK_BASE, l: process.env.LOOPA_PUBLIC_URL };
+  delete process.env.REFERRAL_LINK_BASE;
+  process.env.LOOPA_PUBLIC_URL = "https://loopa.nu";
+  assert.equal(partnerLank("massproductions"), "https://loopa.nu/k/massproduction");
+  process.env.REFERRAL_LINK_BASE = fore.r ?? "";
+  if (fore.l === undefined) delete process.env.LOOPA_PUBLIC_URL; else process.env.LOOPA_PUBLIC_URL = fore.l;
+  // Koden måste vara en fast kampanj, annars leder länken ingenstans.
+  assert.ok(FASTA_KAMPANJER.some((k) => k.kod === PARTNERS.massproductions.kampanj));
+});
+
+test("klienten känner igen kampanjkoden och sätter Massproductions först i märkesvalet", () => {
+  const klient = readFileSync(path.join(import.meta.dirname, "..", "web", "src", "lib", "partner.ts"), "utf8");
+  assert.match(klient, /massproductions: \{[^}]*kampanj: "massproduction"/);
+  assert.match(klient, /massproductions: \{[^}]*forstaMarke: "Massproductions"/);
+  const brands = readFileSync(path.join(import.meta.dirname, "..", "web", "src", "lib", "brands.ts"), "utf8");
+  assert.match(brands, /name: "Massproductions"/, "forstaMarke måste vara stavat som i märkeslistan");
+});
