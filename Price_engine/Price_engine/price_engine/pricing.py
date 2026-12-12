@@ -72,7 +72,7 @@ def compute_weighted_range(prices, weights) -> PriceRange:
 
     Används när ett filter konverterats till viktning för att inte bryta
     MIN_COMPARISON_SET. Percentilerna är samma som i den oviktade varianten —
-    p30 / p40 / p60 — men räknade på vikternas summa i stället för på antal
+    p25 / p35 / p60 — men räknade på vikternas summa i stället för på antal
     rader, och golven uttrycks som andel av den EFFEKTIVA mängden.
     """
     prices = np.asarray(prices, dtype=float)
@@ -190,8 +190,8 @@ def compute_price_range(prices: Sequence[float]) -> PriceRange:
     # Den som drog reglaget hela vägen till "säljs snabbt" konkurrerade
     # fortfarande med en tredjedel av marknaden som var billigare.
     #
-    #   low     = p30   lättsålt
-    #   default = p40   startläget
+    #   low     = p25   lättsålt
+    #   default = p35   startläget   (config.DEFAULT_OFFSET_RATIO)
     #   high    = p60   svårsålt
     low_offset = max(
         _round_half_up(n * config.LOW_OFFSET_RATIO), config.MIN_LOW_OFFSET
@@ -204,7 +204,7 @@ def compute_price_range(prices: Sequence[float]) -> PriceRange:
     low = ordered[low_i]
     high = ordered[high_i]
 
-    # --- Steg 7: startläget på p40 ----------------------------------------
+    # --- Steg 7: startläget på p35 (se config.DEFAULT_OFFSET_RATIO) --------
     # Medianen är per definition genomsnittsfart: hälften av marknaden är
     # billigare. Ett startläge under den är ärligare mot löftet "rimligt men
     # snabbsäljande" — och två oberoende mätningar pekar åt samma håll.

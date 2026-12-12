@@ -21,23 +21,24 @@ from price_engine.pricing import compute_price_range, find_listings, price_query
 def test_median_udda_antal():
     """Udda antal -> medianen är den mittersta posten.
 
-    Startläget är p40, inte medianen, så med fem priser landar det ett steg
+    Startläget är p35, inte medianen, så med fem priser landar det ett steg
     under mitten. Att medianen räknas rätt syns i att high (p60) hamnar på
-    listans topp och low (p30) på dess botten.
+    listans topp och low (p25) på dess botten.
     """
     result = compute_price_range([100, 200, 300, 400, 500])
-    assert result.default == 300      # p45; sammanfaller med medianen vid n=5
+    assert result.default == 200      # p35: ett steg under medianen vid n=5
     assert result.low == 100 and result.high == 500
 
 
 def test_median_jamnt_antal():
     """Jämnt antal -> medianen är medelvärdet av de två mittersta.
 
-    Med bara fyra priser finns ingen p40 skild från p50, och ankaret kapas
-    mot medianen — annars hade default hamnat ÖVER den, eftersom
-    median_index pekar på det övre av de två mittersta.
+    Med fyra priser hamnar p35 ett steg under det övre mittvärdet, alltså
+    under medianen 250. Kapningen mot medianen finns kvar för fall där
+    offseten avrundas till noll — median_index pekar på det övre av de två
+    mittersta.
     """
-    assert compute_price_range([100, 200, 300, 400]).default == 250
+    assert compute_price_range([100, 200, 300, 400]).default == 200
 
 
 def test_median_ar_oberoende_av_indataordning():
@@ -87,11 +88,11 @@ def test_fonstret_ar_snavare_an_hela_traffmangden():
 
 
 def test_fonstret_lutar_nedat():
-    """low=p30 (lättsålt), default=p45, high=p60 (svårsålt)."""
+    """low=p25 (lättsålt), default=p35, high=p60 (svårsålt)."""
     prices = list(range(1, 101))  # värdet ÄR percentilen + 1
     r = compute_price_range(prices)
-    assert r.low == 31            # p30
-    assert r.default == 46        # p45
+    assert r.low == 26            # p25
+    assert r.default == 36        # p35
     assert r.high == 61           # p60
     # Startläget ligger under medianen — det är hela poängen.
     assert r.default < 51
@@ -100,12 +101,12 @@ def test_fonstret_lutar_nedat():
 def test_startlaget_dras_inte_ned_av_golvet_vid_tunt_underlag():
     """Golvet breddar fönstret, men ska inte sänka default.
 
-    Med golvet applicerat på p40 hade fem annonser gett default = billigaste
-    annonsen (100) i stället för ett steg under medianen.
+    Med golvet applicerat på startläget hade fem annonser gett default =
+    billigaste annonsen (100) i stället för ett steg under medianen.
     """
     r = compute_price_range([100, 200, 300, 400, 500])
     assert r.low == 100 and r.high == 500   # golvet breddar
-    assert r.default == 300                 # p45, inte golvets 100
+    assert r.default == 200                 # p35, inte golvets 100
 
 
 def test_extremvarden_paverkar_inte_intervallet():

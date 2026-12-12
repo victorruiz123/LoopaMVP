@@ -104,9 +104,12 @@ MAX_PRICE = 1_000_000.0
 # --- Algoritm --------------------------------------------------------------
 # Fönstret är ASYMMETRISKT och lutar nedåt:
 #
-#   low     = p30   lättsålt
-#   default = p40   startläge
+#   low     = p25   lättsålt
+#   default = p35   startläge
 #   high    = p60   svårsålt
+#
+# p25 / p35 / p60 valt av användaren 2026-12-12 (tidigare p30 / p45 / p60).
+# Historiken nedan förklarar varför fönstret lutar nedåt över huvud taget.
 #
 # Symmetriskt (N x 0,1 åt båda håll) spände fönstret p40–p60, alltså mittersta
 # 20 % av marknaden. Mätt på riktig data låg då även vänsterläget över 35:e
@@ -129,7 +132,8 @@ MIN_HALF_INTERVAL = 5  # golv enligt steg 3
 #
 #   0,10 -> p40   (tidigare värde, vilade på bryggmätningen p34 och
 #                  omlistningsstudiens decil p40-50)
-#   0,05 -> p45   <- valt av användaren 2026-08-19
+#   0,15 -> p35   <- valt av användaren 2026-12-12
+#   0,05 -> p45   (valt 2026-08-19)
 #   0,00 -> p50   (medianen)
 #
 # STATUS: beslutat, inte mätt. Mätningen som finns pekar åt andra hållet —
@@ -137,10 +141,10 @@ MIN_HALF_INTERVAL = 5  # golv enligt steg 3
 # p45 ligger mellan dem. Se GRANSKNING_ATGARDER.md del 4 och avsnitt 3 i
 # ARKITEKTUR.md. Talet är ett produktbeslut om vad `default` ska LOVA, inte en
 # optimering mot facit: p40 lovar "pris som säljer", p50 "marknadens mitt".
-DEFAULT_OFFSET_RATIO = 0.05
+DEFAULT_OFFSET_RATIO = 0.15
 
-# Vänsterkanten går dubbelt så långt ned: 0,20 -> p30.
-LOW_OFFSET_RATIO = 0.20
+# Vänsterkanten: 0,25 -> p25 (tidigare 0,20 -> p30, ändrat 2026-12-12).
+LOW_OFFSET_RATIO = 0.25
 MIN_LOW_OFFSET = 10
 
 # Under denna gräns täcker fönstret (±5) hela träffmängden, så low/high
