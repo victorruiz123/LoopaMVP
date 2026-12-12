@@ -5,7 +5,7 @@
  * utan Loopas provision när avtalet säger det (`utanProvision`).
  *
  * TVÅ SORTERS PARTNER. Global Flytt har lovat sina kunder 0 kr i avgift: startsidan visar deras logga
- * och villkoren blir 0 %. Skandiamäklarna är en SPÅRLÄNK: startsidan visar "loopa × Skandiamäklarna"
+ * och villkoren blir 0 %. Skandiamäklarna är en SPÅRLÄNK: startsidans topplist visar "loopa × Skandiamäklarna"
  * men samma text och samma villkor som vanligt, och annonserna och besöken räknas i panelen (fliken
  * Skandiamäklarna). Allt som ändrar vad säljaren ser eller betalar grindas på
  * `utanProvision`.

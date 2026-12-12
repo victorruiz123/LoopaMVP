@@ -9,7 +9,7 @@ import { AnnonsRadKnapp, PartnerKort } from "./AdminAdsScreen";
  * En partners egen flik: länken, vad den gett, och varje möbel som kommit via den.
  *
  * Byggd för Skandiamäklarna — en SPÅRLÄNK (loopa.nu/p/skandiamaklarna) som mäklarna ger sina säljare.
- * Säljaren ser startsidan med "loopa × Skandiamäklarna" överst och säljer på vanliga villkor; länken
+ * Säljaren ser startsidan med "loopa × Skandiamäklarna" i topplisten och säljer på vanliga villkor; länken
  * märker besöket och möblerna. Se server/src/partner/partners.ts.
  *
  * SAMMA DATA SOM ANNONSFLIKEN (GET /api/admin/annonser), filtrerad på partnern. Ingen egen väg på
@@ -55,7 +55,7 @@ export default function AdminPartnerScreen({ slug, onOpenAd }: { slug: string; o
   return (
     <div className="admin-flik">
       <p className="admin-lede">
-        Säljare som kommit via {partner.namn}s länk. De ser "loopa × {partner.namn}" överst på startsidan och säljer
+        Säljare som kommit via {partner.namn}s länk. De ser "loopa × {partner.namn}" i startsidans topplist och säljer
         på vanliga villkor — länken märker besöket och möblerna.
       </p>
 

@@ -191,8 +191,18 @@ export default function HomeScreen({
           <SprakKnapp />
         </div>
       )}
-      <div className="home-bar">
-        <span className="home-wordmark">loopa</span>
+      <div className={`home-bar ${partner && !partner.utanProvision ? "home-bar-partner" : ""}`}>
+        {partner && !partner.utanProvision ? (
+          /* En spårlänks partner (Skandiamäklarna) står bredvid vårt ordmärke i topplisten —
+             "loopa × partner" som EN logga, och resten av sidan är den vanliga. */
+          <span className="home-wordmark-par" aria-label={`loopa × ${partner.namn}`}>
+            <span className="home-wordmark">loopa</span>
+            <span className="home-wordmark-x" aria-hidden>×</span>
+            <img src={partner.logga} alt={partner.namn} />
+          </span>
+        ) : (
+          <span className="home-wordmark">loopa</span>
+        )}
         <HemFlikar aktiv="salj" />
         <div className="home-bar-hoger">
           {dator && !inbjuden && <LetarDuMobel varifran="/" variant="bar" />}
@@ -223,22 +233,13 @@ export default function HomeScreen({
         många, och det ska inte ligga tre skärmar ned.
       */}
       <header className="home-hero" data-matt="salj_hero">
-        {partner ? (
+        {partner && partner.utanProvision ? (
           <>
-            {partner.bredLogga ? (
-              // Ett brett ordmärke: "loopa" står redan i topplisten, så här räcker partnern — liten,
-              // på en rad, som en avsändare och inte som en andra rubrik.
-              <div className="partner-samarbete">
-                <span>{t("I samarbete med")}</span>
-                <img className="partner-samarbete-logga" src={partner.logga} alt={partner.namn} />
-              </div>
-            ) : (
-              <div className="partner-lockup" aria-label={`loopa × ${partner.namn}`}>
-                <span className="home-wordmark">loopa</span>
-                <span className="partner-lockup-x" aria-hidden>×</span>
-                <img className="partner-lockup-logga" src={partner.logga} alt={partner.namn} />
-              </div>
-            )}
+            <div className="partner-lockup" aria-label={`loopa × ${partner.namn}`}>
+              <span className="home-wordmark">loopa</span>
+              <span className="partner-lockup-x" aria-hidden>×</span>
+              <img className="partner-lockup-logga" src={partner.logga} alt={partner.namn} />
+            </div>
             <h1 className="home-rubrik">
               {t("Låt")} <span className="home-rubrik-loopa">loopa</span> {t("sälja din möbel.")}
             </h1>

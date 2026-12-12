@@ -720,11 +720,21 @@ body {
 .partner-lockup-x { font-size: 26px; font-weight: 300; color: var(--muted); line-height: 1; }
 /* multiply: loggans vita bakgrund smälter in i sidans varma ton i stället för att stå som en ruta. */
 .partner-lockup-logga { height: 76px; width: auto; display: block; mix-blend-mode: multiply; }
-/* En bred ordmärkeslogga (Skandiamäklarna): "loopa" står redan i topplisten, så raden ovanför
-   rubriken säger bara vem vi samarbetar med — liten, en rad, utan att trycka ned rubriken. */
-.partner-samarbete { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; font-size: var(--fs-sm); color: var(--muted); }
-.partner-samarbete-logga { height: 17px; width: auto; display: block; transform: translateY(1px); }
-@media (min-width: 900px) { .partner-samarbete-logga { height: 21px; } }
+/* ---- "loopa × partner" i topplisten, för en spårlänk (Skandiamäklarna, lib/partner.ts) ----
+   Ett ordmärke bredvid ett ordmärke, på en rad. Resten av sidan är den vanliga. */
+.home-wordmark-par { display: inline-flex; align-items: center; gap: 12px; }
+.home-wordmark-x { font-size: 20px; font-weight: 300; color: var(--muted); line-height: 1; }
+.home-wordmark-par img { height: 22px; width: auto; display: block; transform: translateY(2px); }
+/* Telefonen: loggan och profilen på första raden, flikarna på en egen rad under — annars ryms
+   inte "loopa × partner" bredvid flikarna i mitten. */
+@media (max-width: 899px) {
+  .home-bar-partner { flex-wrap: wrap; row-gap: 16px; }
+  .home-bar-partner > .hem-flikar { position: static; transform: none; order: 3; flex: 1 0 100%; justify-content: center; }
+  .home-bar-partner > .hem-flikar .hem-flik { flex: 1; display: flex; justify-content: center; }
+  .home-wordmark-par { gap: 9px; }
+  .home-wordmark-x { font-size: 16px; }
+  .home-wordmark-par img { height: 17px; }
+}
 .home-ingress {
   margin: 14px 0 0; font-size: var(--fs-base); line-height: 1.45; color: var(--muted);
   max-width: 36ch; letter-spacing: -0.012em;
@@ -7053,7 +7063,6 @@ button.resa-kt-rad:hover { background: var(--surface-pressed); }
 .home-intro .home-bar { animation: hem-ned 0.6s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 .home-intro .home-hero > *,
 .home-intro .partner-lockup ~ *,
-.home-intro .partner-samarbete ~ *,
 .home-intro .home-marken-rubrik,
 .home-intro .home-sok,
 .home-intro .home-marken-fot,

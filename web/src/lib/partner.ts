@@ -28,8 +28,6 @@ export interface Partner {
    * det gör bara ingressen, och den styrs av `utanProvision`.
    */
   logga: string | null;
-  /** Bred ordmärkeslogga (Skandiamäklarna) i stället för ett kvadratiskt märke (Global Flytt). */
-  bredLogga?: boolean;
   /**
    * Sant: 0 % provision, och startsidan säger det i ingressen. Falskt: en SPÅRLÄNK — vanliga villkor
    * och vanlig text; länken märker besöket och möblerna för panelen, och visar loggan om den finns.
@@ -40,7 +38,7 @@ export interface Partner {
 /** Samma lista som servern (server/src/partner/partners.ts), med loggan som servern inte behöver. */
 const PARTNERS: Record<string, Partner> = {
   globalflytt: { slug: "globalflytt", namn: "Global Flytt", logga: globalflyttLogga, utanProvision: true },
-  skandiamaklarna: { slug: "skandiamaklarna", namn: "Skandiamäklarna", logga: skandiamaklarnaLogga, bredLogga: true, utanProvision: false },
+  skandiamaklarna: { slug: "skandiamaklarna", namn: "Skandiamäklarna", logga: skandiamaklarnaLogga, utanProvision: false },
 };
 
 /** Partnern bakom en slug, för panelens märkning. Null för en okänd slug. */
