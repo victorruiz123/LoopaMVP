@@ -225,11 +225,20 @@ export default function HomeScreen({
       <header className="home-hero" data-matt="salj_hero">
         {partner ? (
           <>
-            <div className={`partner-lockup${partner.bredLogga ? " partner-lockup-bred" : ""}`} aria-label={`loopa × ${partner.namn}`}>
-              <span className="home-wordmark">loopa</span>
-              <span className="partner-lockup-x" aria-hidden>×</span>
-              <img className="partner-lockup-logga" src={partner.logga} alt={partner.namn} />
-            </div>
+            {partner.bredLogga ? (
+              // Ett brett ordmärke: "loopa" står redan i topplisten, så här räcker partnern — liten,
+              // på en rad, som en avsändare och inte som en andra rubrik.
+              <div className="partner-samarbete">
+                <span>{t("I samarbete med")}</span>
+                <img className="partner-samarbete-logga" src={partner.logga} alt={partner.namn} />
+              </div>
+            ) : (
+              <div className="partner-lockup" aria-label={`loopa × ${partner.namn}`}>
+                <span className="home-wordmark">loopa</span>
+                <span className="partner-lockup-x" aria-hidden>×</span>
+                <img className="partner-lockup-logga" src={partner.logga} alt={partner.namn} />
+              </div>
+            )}
             <h1 className="home-rubrik">
               {t("Låt")} <span className="home-rubrik-loopa">loopa</span> {t("sälja din möbel.")}
             </h1>

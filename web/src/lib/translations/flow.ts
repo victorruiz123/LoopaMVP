@@ -21,6 +21,7 @@ export const FLOW: Record<string, Translation> = {
     en: "AI identifies, inspects and sells your furniture. Never meet the buyer!",
     fr: "L'IA identifie, inspecte et vend votre meuble. Ne rencontrez jamais l'acheteur !",
   },
+  "I samarbete med": { en: "In partnership with", fr: "En partenariat avec" },
   "Hur fungerar det?": { en: "How does it work?", fr: "Comment ça marche ?" },
   "Vilket märke har din möbel?": { en: "What brand is your furniture?", fr: "Quelle est la marque de votre meuble ?" },
   "Sök märke, t.ex. String eller HAY": { en: "Search brand, e.g. String or HAY", fr: "Chercher une marque, p. ex. String ou HAY" },

@@ -720,12 +720,11 @@ body {
 .partner-lockup-x { font-size: 26px; font-weight: 300; color: var(--muted); line-height: 1; }
 /* multiply: loggans vita bakgrund smälter in i sidans varma ton i stället för att stå som en ruta. */
 .partner-lockup-logga { height: 76px; width: auto; display: block; mix-blend-mode: multiply; }
-/* En bred ordmärkeslogga (Skandiamäklarna) står på samma rad som "loopa", ungefär i dess höjd: ett
-   ordmärke bredvid ett ordmärke. Den krymper med skärmen i stället för att bryta raden. */
-.partner-lockup-bred { gap: 14px; }
-.partner-lockup-bred .home-wordmark { flex: none; }
-.partner-lockup-bred .partner-lockup-x { flex: none; font-size: 24px; }
-.partner-lockup-bred .partner-lockup-logga { height: auto; width: 100%; max-width: 250px; min-width: 0; flex: 0 1 auto; mix-blend-mode: normal; transform: translateY(2px); }
+/* En bred ordmärkeslogga (Skandiamäklarna): "loopa" står redan i topplisten, så raden ovanför
+   rubriken säger bara vem vi samarbetar med — liten, en rad, utan att trycka ned rubriken. */
+.partner-samarbete { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; font-size: var(--fs-sm); color: var(--muted); }
+.partner-samarbete-logga { height: 17px; width: auto; display: block; transform: translateY(1px); }
+@media (min-width: 900px) { .partner-samarbete-logga { height: 21px; } }
 .home-ingress {
   margin: 14px 0 0; font-size: var(--fs-base); line-height: 1.45; color: var(--muted);
   max-width: 36ch; letter-spacing: -0.012em;
@@ -7054,6 +7053,7 @@ button.resa-kt-rad:hover { background: var(--surface-pressed); }
 .home-intro .home-bar { animation: hem-ned 0.6s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 .home-intro .home-hero > *,
 .home-intro .partner-lockup ~ *,
+.home-intro .partner-samarbete ~ *,
 .home-intro .home-marken-rubrik,
 .home-intro .home-sok,
 .home-intro .home-marken-fot,
