@@ -18,15 +18,21 @@
  */
 
 import globalflyttLogga from "../assets/partner/globalflytt.png";
+import skandiamaklarnaLogga from "../assets/partner/skandiamaklarna.png";
 
 export interface Partner {
   slug: string;
   namn: string;
-  /** Loggan i startsidans "loopa × partner". Bara för en partner med 0 %-avtal. */
-  logga: string | null;
   /**
-   * Sant: 0 % provision, och startsidan säger det med partnerns logga. Falskt: en ren SPÅRLÄNK —
-   * säljaren ser exakt den vanliga sidan, och länken märker bara besöket och möblerna för panelen.
+   * Loggan i startsidans "loopa × partner". Null = ingen lockup. Loggan lovar ingenting om villkoren;
+   * det gör bara ingressen, och den styrs av `utanProvision`.
+   */
+  logga: string | null;
+  /** Bred ordmärkeslogga (Skandiamäklarna) i stället för ett kvadratiskt märke (Global Flytt). */
+  bredLogga?: boolean;
+  /**
+   * Sant: 0 % provision, och startsidan säger det i ingressen. Falskt: en SPÅRLÄNK — vanliga villkor
+   * och vanlig text; länken märker besöket och möblerna för panelen, och visar loggan om den finns.
    */
   utanProvision: boolean;
 }
@@ -34,7 +40,7 @@ export interface Partner {
 /** Samma lista som servern (server/src/partner/partners.ts), med loggan som servern inte behöver. */
 const PARTNERS: Record<string, Partner> = {
   globalflytt: { slug: "globalflytt", namn: "Global Flytt", logga: globalflyttLogga, utanProvision: true },
-  skandiamaklarna: { slug: "skandiamaklarna", namn: "Skandiamäklarna", logga: null, utanProvision: false },
+  skandiamaklarna: { slug: "skandiamaklarna", namn: "Skandiamäklarna", logga: skandiamaklarnaLogga, bredLogga: true, utanProvision: false },
 };
 
 /** Partnern bakom en slug, för panelens märkning. Null för en okänd slug. */

@@ -127,14 +127,14 @@ export default function HomeScreen({
   const inbjuden = inbjudare !== null;
 
   /**
-   * PARTNERN. Kom besökaren via en partners länk (loopa.nu/p/globalflytt, se lib/partner.ts) står
-   * "loopa × partnerns logga" överst, och ingressen säger det partnern lovat sina kunder: 0 kr i
-   * avgift. Går före inbjudan — länken säljaren nyss klickade på är den som förklarar varför de är här.
+   * PARTNERN. Kom besökaren via en partners länk (loopa.nu/p/<slug>, se lib/partner.ts) står
+   * "loopa × partnerns logga" överst. Ingressen säger 0 kr i avgift BARA för en partner med 0 %-avtal
+   * (Global Flytt); en spårlänk (Skandiamäklarna) får loggan men vanlig text och vanliga villkor.
+   * Går före inbjudan — länken säljaren nyss klickade på är den som förklarar varför de är här.
    */
-  // Bara en partner med 0 %-avtal syns här. En spårlänk (Skandiamäklarna) ger exakt den vanliga sidan.
   const [partner] = useState(() => {
     const p = sparadPartner();
-    return p?.utanProvision && p.logga ? { ...p, logga: p.logga } : null;
+    return p?.logga ? { ...p, logga: p.logga } : null;
   });
 
   /**
@@ -225,7 +225,7 @@ export default function HomeScreen({
       <header className="home-hero" data-matt="salj_hero">
         {partner ? (
           <>
-            <div className="partner-lockup" aria-label={`loopa × ${partner.namn}`}>
+            <div className={`partner-lockup${partner.bredLogga ? " partner-lockup-bred" : ""}`} aria-label={`loopa × ${partner.namn}`}>
               <span className="home-wordmark">loopa</span>
               <span className="partner-lockup-x" aria-hidden>×</span>
               <img className="partner-lockup-logga" src={partner.logga} alt={partner.namn} />
@@ -234,9 +234,11 @@ export default function HomeScreen({
               {t("Låt")} <span className="home-rubrik-loopa">loopa</span> {t("sälja din möbel.")}
             </h1>
             <p className="home-ingress">
-              {t("Som kund hos {partner} säljer du utan avgift – Loopa tar 0 kr. Filma möbeln, så skriver vi annonsen, sätter priset och säljer den åt dig.", {
-                partner: partner.namn,
-              })}
+              {partner.utanProvision
+                ? t("Som kund hos {partner} säljer du utan avgift – Loopa tar 0 kr. Filma möbeln, så skriver vi annonsen, sätter priset och säljer den åt dig.", {
+                    partner: partner.namn,
+                  })
+                : t("AI identifierar, granskar och säljer din möbel. Möt aldrig köparen!")}
             </p>
           </>
         ) : inbjuden ? (
