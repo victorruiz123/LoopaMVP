@@ -213,10 +213,11 @@ export function prisBlock(pf: PrisForslag | undefined): string {
   if (!pf) return "";
   const lankar = forslagLankar(pf.id);
   if (!lankar) return "";
+  if (pf.typ === "golv") return golvBlock(pf, lankar);
   const k = knappText(pf);
   const kr = (n: number) => `${tal(n)}&nbsp;kr`;
   const prisrad =
-    pf.typ === "sank"
+    pf.typ !== "behall"
       ? `<td valign="middle" style="font-size:17px;line-height:22px;color:${C.mutedSoft};text-decoration:line-through;white-space:nowrap;padding-right:10px;">${kr(pf.franPris)}</td>
          <td valign="middle" style="font-size:17px;line-height:22px;color:${C.mutedSoft};padding-right:10px;">&rarr;</td>
          <td valign="middle" width="100%" style="font-size:30px;line-height:34px;font-weight:800;letter-spacing:-.02em;color:${C.accent};white-space:nowrap;">${kr(pf.tillPris)}</td>`
@@ -237,6 +238,48 @@ export function prisBlock(pf: PrisForslag | undefined): string {
       <div style="font-size:14px;line-height:20px;color:${C.inkSoft};padding:12px 0 16px;">${esc(pf.varfor ?? pf.skal)}</div>
       ${knappCell(k.ja, lankar.ja, true)}${knappCell(k.nej, lankar.nej, false)}
       <div style="font-size:12px;line-height:17px;color:${C.mutedSoft};padding:6px 0 4px;">Du bekräftar på nästa sida. Svarar du inte följer priset din plan — lägsta priset du valt gäller alltid.</div>
+    </td></tr>
+  </table>`;
+}
+
+/**
+ * Golvförslaget har eget utseende: säljaren har gått hela sin plan, och frågan är större än en
+ * vanlig sänkning. Prisresan (start → lägsta → förslag) visar var möbeln står, lappen hur stort
+ * steget är, och tre rader säger vad ett ja betyder — allt sant, inga löften om försäljning.
+ */
+function golvBlock(pf: PrisForslag, lankar: { ja: string; nej: string }): string {
+  const k = knappText(pf);
+  const kr = (n: number) => `${tal(n)}&nbsp;kr`;
+  const pct = Math.round((1 - pf.tillPris / pf.franPris) * 100);
+  const steg = (etikett: string, pris: string, stil: "forbi" | "nu" | "ny") => {
+    const belopp =
+      stil === "ny"
+        ? `font-size:28px;line-height:32px;font-weight:800;letter-spacing:-.02em;color:${C.accent};`
+        : `font-size:16px;line-height:20px;font-weight:700;color:${stil === "forbi" ? C.mutedSoft : C.muted};${stil === "forbi" ? "text-decoration:line-through;" : ""}`;
+    return `<td valign="bottom" style="white-space:nowrap;">
+      <div style="font-size:10px;line-height:14px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:${stil === "ny" ? C.accent : C.mutedSoft};">${etikett}</div>
+      <div style="${belopp}">${pris}</div></td>`;
+  };
+  const led = `<td valign="bottom" align="center" width="50%" style="padding:0 6px 2px;font-size:16px;line-height:20px;color:${C.mutedSoft};">&rarr;</td>`;
+  const resa = [pf.startPris ? steg("Startpris", kr(pf.startPris), "forbi") + led : "", steg("Ditt lägsta", kr(pf.franPris), "nu"), led, steg("Förslag", kr(pf.tillPris), "ny")].join("");
+  const bock = (text: string) =>
+    `<tr><td valign="top" style="width:24px;padding:2px 0;"><div style="width:16px;height:16px;border-radius:8px;background:${C.greenLight};color:${C.green};font-size:10px;line-height:16px;font-weight:800;text-align:center;">&#10003;</div></td><td style="font-size:13px;line-height:20px;color:${C.inkSoft};">${text}</td></tr>`;
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:18px;border-collapse:separate;">
+    <tr><td style="border:2px solid ${C.accent};border-radius:16px;padding:18px 18px 12px;background:${C.surface};">
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="background:${C.accentLight};border-radius:999px;padding:4px 10px;font-size:11px;line-height:14px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:${C.accentInk};">Lägsta priset nått · ditt svar behövs</td></tr></table>
+      <div style="font-size:21px;line-height:27px;font-weight:800;letter-spacing:-.01em;color:${C.ink};padding-top:10px;">${esc(forslagRubrik(pf))}</div>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:14px 0 0;background:${C.field};border-radius:12px;"><tr><td style="padding:14px 16px 12px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>${resa}</tr></table>
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-top:10px;"><tr><td style="background:${C.surface};border:1px solid ${C.border};border-radius:999px;padding:4px 12px;font-size:12px;line-height:16px;font-weight:700;color:${C.accentInk};">&minus;${pct}&nbsp;% &middot; ett steg under ditt lägsta pris</td></tr></table>
+      </td></tr></table>
+      <div style="font-size:14px;line-height:21px;color:${C.inkSoft};padding:14px 0 10px;">${esc(pf.varfor ?? pf.skal)}</div>
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 16px;">
+        ${bock("Priset ändras på alla marknadsplatser där möbeln ligger ute")}
+        ${bock(`${kr(pf.tillPris)} blir ditt nya lägsta pris`)}
+        ${bock("Inget händer utan ditt ja — du bekräftar på nästa sida")}
+      </table>
+      ${knappCell(k.ja, lankar.ja, true)}${knappCell(k.nej, lankar.nej, false)}
+      <div style="font-size:12px;line-height:17px;color:${C.mutedSoft};padding:6px 0 4px;">Svarar du inte ligger priset kvar på ${kr(pf.franPris)}.</div>
     </td></tr>
   </table>`;
 }

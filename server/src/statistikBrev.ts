@@ -50,7 +50,7 @@ import type { ConditionJob } from "./types.js";
 import { byggHtml } from "./statistikBrevHtml.js";
 import { publicCardFor } from "./publicCard.js";
 import { loopaIdFor } from "./loopaId.js";
-import { forslagLankar, forslagRubrik, knappText, nyttForslag, prisLageFor, prisRekommendation, sparaForslag, type PrisForslag, type PrisLage } from "./statistikBrevPris.js";
+import { forslagLankar, forslagRubrik, golvNekatNyligen, knappText, nyttForslag, prisLageFor, prisRekommendation, sparaForslag, type PrisForslag, type PrisLage } from "./statistikBrevPris.js";
 
 // ---------------------------------------------------------------------------
 // Form
@@ -660,6 +660,7 @@ export function skickaStatistikBrev(
       }
       const brevdagar = brevDagar() || 4;
       const rek = prisRekommendationer(mobler, fore, nu, brevdagar);
+      for (const [jobId, r] of rek) if (r.typ === "golv" && golvNekatNyligen(jobId, nu)) rek.delete(jobId);
       const forslagFor = (till: string, prov: boolean) =>
         Object.fromEntries(
           [...rek].map(([jobId, r]) => {

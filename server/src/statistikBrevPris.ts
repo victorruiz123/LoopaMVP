@@ -14,9 +14,17 @@
  *   "behall" — det har kommit nytt intresse (kontakter, bevakare, favoriter) och nästa sänkning är
  *              nära. Förslaget: hoppa över den. Godkänt flyttas `nextDropAt` en takt framåt.
  *
+ *   "golv"   — stegen är färdig: priset har legat på säljarens lägsta pris i minst GOLV_MIN_DAGAR
+ *              dagar utan bud eller kontakt. Förslaget: ett steg till, UNDER det lägsta priset —
+ *              det enda förslaget som går utanför säljarens egen plan, och därför bara på säljarens
+ *              uttryckliga ja. Godkänt sänks golvet till det nya priset och `nextDropAt` sätts till
+ *              nu; prisstegens varv tar sedan steget ner till det nya golvet, samma väg som en vanlig
+ *              sänkning, och markerar golvet nått igen. Nekat förslag kommer inte tillbaka för samma
+ *              möbel på GOLV_PAUS_DAGAR dagar (se statistikBrev.ts).
+ *
  * Neka ändrar ingenting; stegen går som förut. Inga förslag när det finns bud (Tradera låter inte
- * priset sänkas och ett bud är redan ett svar), när golvet är nått, när en omläggning pågår eller
- * när stegens klocka inte går.
+ * priset sänkas och ett bud är redan ett svar), när en omläggning pågår eller när stegens klocka
+ * inte går.
  *
  * LÄNKARNA är signerade (HMAC över förslagets id, samma hemlighet som avregistreringen) och pekar på
  * ett sparat förslag i data/statistikbrev/prisforslag.json. GET VISAR, POST VERKSTÄLLER — samma skäl
@@ -48,6 +56,12 @@ export const SANK_MIN_EXPONERING = 25;
 export const BEHALL_INOM_MS = 4 * 86_400_000;
 /** Nya bevakare + favoriter som räknas som intresse, utan kontakter. */
 export const BEHALL_MIN_SPARADE = 2;
+/** "Golv": priset ska ha legat på lägsta priset så här länge innan brevet föreslår att gå under det. */
+export const GOLV_MIN_DAGAR = 3;
+/** Ett nekat golvförslag kommer inte tillbaka för samma möbel förrän efter så här många dagar. */
+export const GOLV_PAUS_DAGAR = 14;
+/** Lägsta pris ett golvförslag någonsin föreslår. */
+export const GOLV_ABSOLUT_MIN = 50;
 
 const ROUNDING = 10;
 
@@ -59,6 +73,8 @@ const ROUNDING = 10;
 export interface PrisLage {
   currentPrice: number;
   floorPrice: number;
+  /** Vad annonsen lades upp med — för golvförslagets prisresa. Saknas i äldre sparade lägen. */
+  startPrice?: number;
   weeklyDropPct: number;
   nextDropAt: string | null;
   floorReachedAt: string | null;
@@ -66,12 +82,17 @@ export interface PrisLage {
 }
 
 export interface PrisRekommendation {
-  typ: "sank" | "behall";
+  typ: "sank" | "behall" | "golv";
   franPris: number;
-  /** "sank": priset efter sänkningen. "behall": priset den planerade sänkningen hade gett. */
+  /** "sank"/"golv": priset efter sänkningen. "behall": priset den planerade sänkningen hade gett. */
   tillPris: number;
-  /** Den planerade sänkningen när förslaget gjordes. */
+  /**
+   * Den planerade sänkningen när förslaget gjordes. För "golv", som inte har någon planerad
+   * sänkning, är det `floorReachedAt` — läget förslaget gällde, kontrolleras när säljaren svarar.
+   */
   nastaSankning: string;
+  /** "golv": vad annonsen lades upp med, för prisresan i brevet. */
+  startPris?: number;
   /** Hela rekommendationen i en mening, för textbrevet och sidan. */
   skal: string;
   /** Bara skälet — det som står under prisraden i HTML-brevet. */
@@ -110,6 +131,7 @@ export function prisLageFor(job: ConditionJob): PrisLage | null {
   return {
     currentPrice: Math.round(l.currentPrice),
     floorPrice: Math.round(l.floorPrice),
+    ...(Number.isFinite(l.startPrice) ? { startPrice: Math.round(l.startPrice) } : {}),
     weeklyDropPct: l.weeklyDropPct,
     nextDropAt: l.nextDropAt,
     floorReachedAt: l.floorReachedAt,
@@ -133,8 +155,39 @@ function dag(iso: string): string {
   return new Date(iso).toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm", day: "numeric", month: "long" });
 }
 
+/**
+ * "Golv"-förslaget: ett steg under säljarens lägsta pris, i stegens egen takt. Null när priset inte
+ * legat på golvet länge nog, när det finns intresse att vänta på, eller när steget blir för litet.
+ */
+export function golvRekommendation(lage: PrisLage, nytt: NyttIntresse, totalaBud: number, nu: Date): PrisRekommendation | null {
+  if (!lage.floorReachedAt || lage.omlaggningPagar || totalaBud > 0 || nytt.bud > 0 || nytt.kontakter > 0) return null;
+  if (lage.currentPrice > lage.floorPrice) return null;
+  const pagatt = nu.getTime() - Date.parse(lage.floorReachedAt);
+  if (!Number.isFinite(pagatt) || pagatt < GOLV_MIN_DAGAR * 86_400_000) return null;
+  const till = nastaSteg(lage.currentPrice, GOLV_ABSOLUT_MIN, lage.weeklyDropPct);
+  if (till >= lage.currentPrice) return null;
+  const dagar = Math.floor(pagatt / 86_400_000);
+  const tittat =
+    nytt.exponering > 0
+      ? ` ${nytt.exponering.toLocaleString("sv-SE")} ${nytt.exponering === 1 ? "person har" : "personer har"} tittat sedan förra brevet, men ingen har slagit till.`
+      : "";
+  const varfor =
+    `Möbeln har legat på ditt lägsta pris i ${dagar} dagar.${tittat} ` +
+    `Ett lite lägre pris ger annonsen ny fart och når köparna som väntat på rätt läge — och en såld möbel är värd mer än en som står kvar.`;
+  return {
+    typ: "golv",
+    franPris: lage.currentPrice,
+    tillPris: till,
+    ...(lage.startPrice && lage.startPrice > lage.currentPrice ? { startPris: lage.startPrice } : {}),
+    nastaSankning: lage.floorReachedAt,
+    varfor,
+    skal: `${varfor} Vill du gå under ditt lägsta pris och sänka till ${kr(till)}? Du bestämmer — svarar du inte ligger priset kvar på ${kr(lage.currentPrice)}.`,
+  };
+}
+
 /** Rekommendationen för en möbel, eller null. Ren. */
 export function prisRekommendation(lage: PrisLage | null | undefined, nytt: NyttIntresse, totalaBud: number, nu: Date): PrisRekommendation | null {
+  if (lage?.floorReachedAt) return golvRekommendation(lage, nytt, totalaBud, nu);
   if (!lage || !lage.nextDropAt || lage.floorReachedAt || lage.omlaggningPagar) return null;
   if (lage.currentPrice <= lage.floorPrice || totalaBud > 0) return null;
   const kvar = Date.parse(lage.nextDropAt) - nu.getTime();
@@ -228,6 +281,12 @@ export function sparaForslag(forslag: PrisForslag[]): void {
   skrivLager(l);
 }
 
+/** Har säljaren nekat ett golvförslag för möbeln de senaste GOLV_PAUS_DAGAR dagarna? Då tjatar brevet inte. */
+export function golvNekatNyligen(jobId: string, nu: Date): boolean {
+  const grans = nu.getTime() - GOLV_PAUS_DAGAR * 86_400_000;
+  return Object.values(lasLager()).some((f) => f.jobId === jobId && f.typ === "golv" && !f.prov && f.beslut?.val === "nej" && Date.parse(f.beslut.at) > grans);
+}
+
 export function hamtaForslag(id: string): PrisForslag | null {
   return lasLager()[id] ?? null;
 }
@@ -264,6 +323,7 @@ export function forslagLankar(id: string): { ja: string; nej: string } | null {
 
 /** Frågan förslaget ställer, som rubrik i brevet och på sidan. */
 export function forslagRubrik(r: PrisRekommendation): string {
+  if (r.typ === "golv") return `Ett sista steg ner till ${kr(r.tillPris)}?`;
   return r.typ === "sank" ? `Sänk till ${kr(r.tillPris)} nu?` : `Behåll ${kr(r.franPris)} en vecka till?`;
 }
 
@@ -274,6 +334,7 @@ export function forslagDag(iso: string): string {
 
 /** Knapptexterna, samma i text och HTML. */
 export function knappText(r: PrisRekommendation): { ja: string; nej: string } {
+  if (r.typ === "golv") return { ja: `Ja, sänk till ${kr(r.tillPris)}`, nej: `Nej, behåll ${kr(r.franPris)}` };
   return r.typ === "sank" ? { ja: `Ja, sänk till ${kr(r.tillPris)}`, nej: "Nej, följ planen" } : { ja: `Ja, behåll ${kr(r.franPris)}`, nej: "Nej, sänk som planerat" };
 }
 
@@ -359,7 +420,10 @@ async function beslutaNu(id: string, val: "ja" | "nej", nu: Date, b?: Partial<Pr
     console.info(`[statistikbrev] ${f.epost} nekade prisförslaget (${f.typ}) för ${f.jobId.slice(0, 8)}`);
     return {
       ok: true,
-      text: f.typ === "sank" ? `Priset ligger kvar på ${kr(f.franPris)} och sänks som planerat den ${dag(f.nastaSankning)}.` : `Priset sänks som planerat till ${kr(f.tillPris)} den ${dag(f.nastaSankning)}.`,
+      text:
+        f.typ === "golv"
+          ? `Priset ligger kvar på ${kr(f.franPris)}, ditt lägsta pris.`
+          : f.typ === "sank" ? `Priset ligger kvar på ${kr(f.franPris)} och sänks som planerat den ${dag(f.nastaSankning)}.` : `Priset sänks som planerat till ${kr(f.tillPris)} den ${dag(f.nastaSankning)}.`,
     };
   }
 
@@ -367,17 +431,27 @@ async function beslutaNu(id: string, val: "ja" | "nej", nu: Date, b?: Partial<Pr
   const job = await d.getJob(f.jobId);
   const ladder = job?.priceLadder;
   if (!job || !ladder || !(await d.annonsenLever(job))) return { ok: false, text: "Möbeln ligger inte ute längre, så det finns inget pris att ändra." };
-  if (Math.round(ladder.currentPrice) !== f.franPris || ladder.nextDropAt !== f.nastaSankning || ladder.floorReachedAt) {
+  const sammaLage =
+    f.typ === "golv"
+      ? Math.round(ladder.currentPrice) === f.franPris && ladder.floorReachedAt === f.nastaSankning && f.tillPris < f.franPris
+      : Math.round(ladder.currentPrice) === f.franPris && ladder.nextDropAt === f.nastaSankning && !ladder.floorReachedAt;
+  if (!sammaLage) {
     return { ok: false, text: `Priset har ändrats sedan brevet (nu ${kr(Math.round(ladder.currentPrice))}), så förslaget gäller inte längre. Ingenting har ändrats.` };
   }
   if (Object.keys(ladder.omlaggning ?? {}).length > 0) return { ok: false, text: "Annonsen läggs om just nu. Försök igen om en stund." };
   // Bud som kommit efter brevet: då är en sänkning fel för säljaren (och Tradera tillåter den inte).
-  if (f.typ === "sank" && (await d.harBud(job))) {
+  if (f.typ !== "behall" && (await d.harBud(job))) {
     bokfor();
     return { ok: false, text: `Goda nyheter — det har kommit bud på Tradera sedan brevet. Vi låter priset ligga kvar på ${kr(f.franPris)}.` };
   }
 
-  if (f.typ === "sank") {
+  if (f.typ === "golv") {
+    // Säljaren har sagt ja till ett nytt, lägre golv. Stegens varv tar steget ner till det inom en
+    // kvart (nextRung landar exakt på det nya golvet) och markerar golvet nått igen.
+    ladder.floorPrice = f.tillPris;
+    ladder.floorReachedAt = null;
+    ladder.nextDropAt = nu.toISOString();
+  } else if (f.typ === "sank") {
     // Veckans sänkning, tidigarelagd: prisstegens varv tar den inom en kvart (priceLadder.ts tickPriceLadders).
     ladder.nextDropAt = nu.toISOString();
   } else {
@@ -389,13 +463,15 @@ async function beslutaNu(id: string, val: "ja" | "nej", nu: Date, b?: Partial<Pr
   const namn = f.titel ?? f.jobId.slice(0, 8);
   try {
     await d.meddelaAdmin(
-      f.typ === "sank" ? `${namn}: säljaren godkände sänkning till ${kr(f.tillPris)}` : `${namn}: säljaren behåller ${kr(f.franPris)} en vecka till`,
+      f.typ === "golv"
+        ? `${namn}: säljaren godkände sänkning under lägsta priset till ${kr(f.tillPris)}`
+        : f.typ === "sank" ? `${namn}: säljaren godkände sänkning till ${kr(f.tillPris)}` : `${namn}: säljaren behåller ${kr(f.franPris)} en vecka till`,
       [
         `${f.epost} godkände prisförslaget i statistikbrevet.`,
         "",
         f.skal,
         "",
-        f.typ === "sank" ? "Prisstegen gör sänkningen vid nästa varv (inom en kvart)." : `Nästa sänkning är flyttad till ${dag(ladder.nextDropAt!)}.`,
+        f.typ !== "behall" ? `Prisstegen gör sänkningen vid nästa varv (inom en kvart).${f.typ === "golv" ? ` Nytt lägsta pris: ${kr(f.tillPris)}.` : ""}` : `Nästa sänkning är flyttad till ${dag(ladder.nextDropAt!)}.`,
         f.kortUrl ? `Annonsen: ${f.kortUrl}` : `Jobb: ${f.jobId}`,
       ].join("\n"),
     );
@@ -405,7 +481,7 @@ async function beslutaNu(id: string, val: "ja" | "nej", nu: Date, b?: Partial<Pr
   return {
     ok: true,
     text:
-      f.typ === "sank"
+      f.typ !== "behall"
         ? `Klart! Priset sänks till ${kr(f.tillPris)} inom en kvart, och vi uppdaterar annonserna på marknadsplatserna åt dig strax därefter.`
         : `Klart! Priset ligger kvar på ${kr(f.franPris)}. Nästa sänkning blir den ${dag(ladder.nextDropAt)}.`,
   };
@@ -445,6 +521,14 @@ h1{font-size:26px;line-height:1.2;letter-spacing:-.02em;margin:6px 0 0;font-weig
 .pris .till{font-size:28px;font-weight:800;letter-spacing:-.02em;color:#e4572e;white-space:nowrap}
 .pris .not{font-size:13px;line-height:1.35;color:#5c5750;margin-left:auto;text-align:right;min-width:0}
 @media (max-width:400px){.pris{gap:8px;padding:12px}.pris .fran{font-size:15px}.pris .till{font-size:24px}.pris .not{font-size:12px}}
+.resa{display:flex;align-items:flex-end;gap:8px;margin:18px 0 0;padding:14px 16px;border-radius:14px;background:#f6f2ea}
+.steg .etikett{font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#918b81}
+.steg .belopp{font-size:16px;font-weight:700;color:#5c5750;white-space:nowrap}
+.steg.forbi .belopp{text-decoration:line-through;color:#918b81}
+.steg.ny .etikett{color:#e4572e}
+.steg.ny .belopp{font-size:26px;font-weight:800;letter-spacing:-.02em;color:#e4572e}
+.led{flex:1;min-width:12px;height:2px;margin-bottom:11px;background:repeating-linear-gradient(90deg,#d8d1c2 0 4px,transparent 4px 8px)}
+.lapp{display:inline-block;margin-top:10px;padding:5px 12px;border-radius:999px;background:#fbe9e2;color:#8a2f14;font-size:13px;font-weight:700}
 p{margin:14px 0 0;font-size:15px;color:#3d3831}
 form{margin:0}
 .knappar{display:flex;flex-direction:column;gap:10px;margin-top:22px}
@@ -462,6 +546,11 @@ button,.lank{display:block;width:100%;font:inherit;font-size:16px;font-weight:70
 }
 
 function prisRad(f: PrisForslag): string {
+  if (f.typ === "golv") {
+    const pct = Math.round((1 - f.tillPris / f.franPris) * 100);
+    const steg = (etikett: string, pris: string, klass: string) => `<div class="steg ${klass}"><div class="etikett">${esc(etikett)}</div><div class="belopp">${esc(pris)}</div></div>`;
+    return `<div class="resa">${f.startPris ? steg("Startpris", kr(f.startPris), "forbi") + `<div class="led"></div>` : ""}${steg("Ditt lägsta", kr(f.franPris), "nu")}<div class="led"></div>${steg("Förslag", kr(f.tillPris), "ny")}</div><div class="lapp">−${pct} % · ett steg under ditt lägsta pris</div>`;
+  }
   if (f.typ === "sank") {
     return `<div class="pris"><span class="fran">${esc(kr(f.franPris))}</span><span class="pil">→</span><span class="till">${esc(kr(f.tillPris))}</span><span class="not">nu i stället för<br>${esc(dag(f.nastaSankning))}</span></div>`;
   }
@@ -541,7 +630,7 @@ export async function hanteraPrisforslag(req: IncomingMessage, res: ServerRespon
         f,
         `${f.titel ? `<div class="titel">${esc(f.titel)}</div>` : ""}<h1>${esc(forslagRubrik(f))}</h1>${prisRad(f)}<p>${esc(f.varfor ?? f.skal)}</p>
 <div class="knappar">${knappar}</div>
-<div class="fint">Ändringen gäller på alla marknadsplatser där möbeln ligger ute. Lägsta priset du valt gäller alltid.</div>`,
+<div class="fint">Ändringen gäller på alla marknadsplatser där möbeln ligger ute. ${f.typ === "golv" ? `Säger du ja blir ${esc(kr(f.tillPris))} ditt nya lägsta pris.` : "Lägsta priset du valt gäller alltid."}</div>`,
       ),
     );
     return true;

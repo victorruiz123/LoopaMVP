@@ -234,3 +234,89 @@ test("ett svar raderar inte förslag som sparats under tiden (kvällens utskick)
   assert.ok(pris.hamtaForslag(annan.id), "det andra förslaget finns kvar");
   assert.ok(pris.hamtaForslag(f.id)?.beslut, "svaret är bokfört");
 });
+
+// ─── Golvet nått: förslag att gå under det lägsta priset ─────────────────────────────────────────
+
+const golvLage = (p: Partial<PrisLage> = {}) => lage({ currentPrice: 1200, floorPrice: 1200, nextDropAt: null, floorReachedAt: om(-5), ...p });
+
+test("golv: priset har legat på lägsta priset i dagar utan intresse — föreslå ett steg under", () => {
+  const r = pris.prisRekommendation(golvLage(), { ...inget, exponering: 40 }, 0, NU);
+  assert.equal(r?.typ, "golv");
+  assert.equal(r?.franPris, 1200);
+  assert.equal(r?.tillPris, 1020);
+  assert.equal(r?.nastaSankning, om(-5));
+  assert.match(r!.varfor, /legat på ditt lägsta pris i 5 dagar/);
+  assert.match(r!.varfor, /40 personer har tittat/);
+  assert.match(pris.forslagRubrik(r!), /Ett sista steg ner till 1\s020 kr\?/);
+  assert.deepEqual(pris.knappText(r!), { ja: "Ja, sänk till 1 020 kr", nej: "Nej, behåll 1 200 kr" });
+});
+
+test("golv: inget förslag för tidigt, vid kontakt, bud, omläggning eller när steget blir för litet", () => {
+  assert.equal(pris.prisRekommendation(golvLage({ floorReachedAt: om(-1) }), inget, 0, NU), null);
+  assert.equal(pris.prisRekommendation(golvLage(), { ...inget, kontakter: 1 }, 0, NU), null);
+  assert.equal(pris.prisRekommendation(golvLage(), inget, 1, NU), null);
+  assert.equal(pris.prisRekommendation(golvLage({ omlaggningPagar: true }), inget, 0, NU), null);
+  assert.equal(pris.prisRekommendation(golvLage({ currentPrice: 50, floorPrice: 50 }), inget, 0, NU), null);
+});
+
+test("golv: brevet visar förslaget och säger att priset ligger kvar om man inte svarar", () => {
+  const m = mobel(golvLage());
+  const rek = prisRekommendationer([m], null, NU, 4);
+  assert.equal(rek.get("j1")?.typ, "golv");
+  const f = pris.nyttForslag("j1", "anna@example.se", rek.get("j1")!, NU);
+  const brev = byggBrev("anna@example.se", [m], null, null, NU, 4, { j1: f });
+  assert.match(brev.body, /PRISFÖRSLAG: Ett sista steg ner till 1\s020 kr\?/);
+  assert.match(brev.body, /Nej, behåll 1\s200 kr: .*val=nej/);
+  assert.match(brev.html!, /ett steg under ditt lägsta pris/);
+  assert.match(brev.html!, /Svarar du inte ligger priset kvar på 1\s200&nbsp;kr/);
+});
+
+test("golv: ja sänker golvet och låter prisstegen ta steget; prisstegen landar exakt på det nya priset", async () => {
+  const { plannedDrop } = await import("../server/src/priceLadder.js");
+  const job = jobb({ currentPrice: 1200, nextDropAt: null, floorReachedAt: om(-5) });
+  const f = pris.nyttForslag("j1", "anna@example.se", pris.prisRekommendation(golvLage(), inget, 0, NU)!, NU);
+  pris.sparaForslag([f]);
+  const { d, admin } = beroenden(job);
+  const u = await pris.besluta(f.id, "ja", NU, d);
+  assert.equal(u.ok, true);
+  assert.match(u.text, /sänks till 1\s020 kr/);
+  assert.match(admin[0], /under lägsta priset till 1\s020 kr/);
+  const l = job.priceLadder!;
+  assert.equal(l.floorPrice, 1020);
+  assert.equal(l.floorReachedAt, null);
+  assert.equal(l.nextDropAt, NU.toISOString());
+  assert.deepEqual(plannedDrop(l, NU.getTime(), 7 * DAG), { to: 1020, nextDropAt: null, weeks: 1 });
+});
+
+test("golv: nej ändrar ingenting och samma förslag tjatar inte i nästa brev", async () => {
+  const job = jobb({ currentPrice: 1200, nextDropAt: null, floorReachedAt: om(-5) });
+  const f = pris.nyttForslag("jgolv", "anna@example.se", pris.prisRekommendation(golvLage(), inget, 0, NU)!, NU);
+  pris.sparaForslag([f]);
+  assert.equal(pris.golvNekatNyligen("jgolv", NU), false);
+  const { d, sparade } = beroenden(job);
+  const u = await pris.besluta(f.id, "nej", NU, d);
+  assert.match(u.text, /ligger kvar på 1\s200 kr/);
+  assert.equal(sparade.length, 0);
+  assert.equal(job.priceLadder!.floorPrice, 1200);
+  assert.equal(pris.golvNekatNyligen("jgolv", new Date(NU.getTime() + 4 * DAG)), true);
+  assert.equal(pris.golvNekatNyligen("jgolv", new Date(NU.getTime() + 15 * DAG)), false);
+});
+
+test("golv: priset eller golvet ändrat sedan brevet — ingenting verkställs; bud stoppar", async () => {
+  const rek = pris.prisRekommendation(golvLage(), inget, 0, NU)!;
+  const forsok = async (job: ConditionJob, bud = false) => {
+    const f = pris.nyttForslag("j1", "anna@example.se", rek, NU);
+    pris.sparaForslag([f]);
+    const { d, sparade } = beroenden(job, true, bud);
+    return { u: await pris.besluta(f.id, "ja", NU, d), sparade };
+  };
+  const ny = await forsok(jobb({ currentPrice: 1500, nextDropAt: om(3), floorReachedAt: null }));
+  assert.equal(ny.u.ok, false);
+  assert.equal(ny.sparade.length, 0);
+  const annatGolv = await forsok(jobb({ currentPrice: 1200, nextDropAt: null, floorReachedAt: om(-1) }));
+  assert.equal(annatGolv.u.ok, false);
+  const bud = await forsok(jobb({ currentPrice: 1200, nextDropAt: null, floorReachedAt: om(-5) }), true);
+  assert.equal(bud.u.ok, false);
+  assert.match(bud.u.text, /bud/);
+  assert.equal(bud.sparade.length, 0);
+});
