@@ -17,6 +17,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { askSpecs, findImages, identify, prepare, transcript, type ImageQuery } from "./aimode.js";
 import { serpApiKey } from "./client.js";
 import { dailyCap, endSession, getImage, getSession, publicBase, searchesToday, serpApiEnabled } from "./session.js";
+import { forberedOversattning } from "../externalIdentify.js";
+import { forvarmSidor } from "../lankbilder.js";
 
 type Send = (res: ServerResponse, status: number, body: unknown) => void;
 type ReadBody = <T>(req: IncomingMessage, maxBytes?: number) => Promise<T>;
@@ -60,7 +62,7 @@ export async function handleSerpApi(segments: string[], req: IncomingMessage, re
       return true;
     }
     if (req.method !== "POST" || !["identify", "specs", "images", "end"].includes(route ?? "")) return false;
-    const body = await readBody<{ sid?: unknown; brand?: unknown; model?: unknown; furnitureType?: unknown; queries?: unknown }>(req, 256 * 1024);
+    const body = await readBody<{ sid?: unknown; brand?: unknown; model?: unknown; furnitureType?: unknown; queries?: unknown; typUrBild?: unknown }>(req, 256 * 1024);
     const s = getSession(body.sid, owner);
     if (!s) {
       send(res, 404, { error: "Samtalet finns inte (har det gått mer än två timmar, eller startades servern om?)." });
@@ -68,8 +70,14 @@ export async function handleSerpApi(segments: string[], req: IncomingMessage, re
     }
     const brand = text(body.brand, 80);
     const furnitureType = text(body.furnitureType, 40) || null;
-    if (route === "identify") send(res, 200, await identify(s, brand, furnitureType));
-    else if (route === "specs") {
+    if (route === "identify") {
+      // `typUrBild`: frågan kommer redan vid omslagsfotot, före jobbet. Då översätts svaret direkt också, så att korten är nästan klara när säljaren tryckt fortsätt.
+      const typUrBild = body.typUrBild === true;
+      const r = await identify(s, brand, furnitureType, { typUrBild });
+      forvarmSidor((r.forslagLankar ?? []).flatMap((f) => f.lankar));
+      if (typUrBild) forberedOversattning(r.answer, r.links, brand);
+      send(res, 200, r);
+    } else if (route === "specs") {
       const model = text(body.model, 120);
       if (!model) send(res, 400, { error: "model krävs" });
       else send(res, 200, await askSpecs(s, brand, model, furnitureType));
@@ -78,7 +86,7 @@ export async function handleSerpApi(segments: string[], req: IncomingMessage, re
         ? (body.queries as Array<Record<string, unknown>>)
             .filter((q) => typeof q?.model === "string" && (q.model as string).trim())
             .slice(0, 12)
-            .map((q) => ({ model: text(q.model, 120), productType: text(q.productType, 40) || null, undertyp: text(q.undertyp, 40) || null, retry: q.retry === true }))
+            .map((q) => ({ model: text(q.model, 120), productType: text(q.productType, 40) || null, undertyp: text(q.undertyp, 40) || null, utforande: text(q.utforande, 40) || null, retry: q.retry === true }))
         : [];
       send(res, 200, await findImages(s, brand, queries));
     } else {

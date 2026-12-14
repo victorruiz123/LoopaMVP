@@ -209,5 +209,8 @@ test("ett belagt mått slår en uppskattning av samma rad", async () => {
   });
   assert.deepEqual(labels(body).filter((l) => l === "Bredd"), ["Bredd"], "bredden får stå en gång");
   assert.equal(body.result.attributes.find((a) => a.label === "Bredd")?.value, "40 cm");
-  assert.deepEqual(estimated(body), [], "uppskattningen behövdes inte");
+  assert.ok(!estimated(body).includes("Bredd"), "bredden är belagd, så uppskattningen av den behövdes inte");
+  // Varje grundmått ska finnas (2026-12-12): det som sökningen inte gav fylls på med "ca", rad för rad, i stället för allt-eller-inget.
+  assert.deepEqual(estimated(body).sort(), ["Djup", "Höjd"], "de mått som saknas uppskattas var för sig");
+  assert.match(body.result.attributes.find((a) => a.label === "Djup")?.value ?? "", /^ca \d/);
 });

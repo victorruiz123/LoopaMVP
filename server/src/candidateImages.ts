@@ -4,6 +4,11 @@ import { countDimensions, harvestSpecs } from "./specHarvest.js";
 import { fargerI, fargPaslag } from "./pipeline/farg.js";
 import { isMarketplace } from "./research/normalize.js";
 import { lokalKandidatbild, registreradKandidatbild, registreraKandidatbilder } from "./kandidatbild.js";
+import { filnamnUr } from "./kategorigrind.js";
+import { kravForKandidat, registerTyp, utforandeGrind } from "./variantgrind.js";
+import { utanNamn } from "./kategorigrind.js";
+import { langreSyskon, namnerSyskon } from "./forslag.js";
+import { basnamn } from "./storlek.js";
 import { bekraftarTyp, bildenVisarTypen, engelskTyp, motsagerTyp, typfamilj } from "./candidateType.js";
 
 /**
@@ -667,9 +672,10 @@ export function rankPages(
    */
   farg: string | null = null,
 ): Ranked[] {
-  const model = normalise(candidate.model);
+  // Namnet utan storlek (storlek.ts): sidor och adresser heter "Zyl Puff", inte "Zyl Puff Ø70 cm". Samma modell i en annan storlek är ingen rival.
+  const model = normalise(basnamn(candidate.model));
   if (!model) return [];
-  const others = rivals.map(normalise).filter((m) => m && m !== model);
+  const others = rivals.map((r) => normalise(basnamn(r))).filter((m) => m && m !== model);
   // Är kandidaten SJÄLV ett tillbehör är en tillbehörssida rätt sida, och straffet nedan gäller inte.
   const wantsAccessory = ACCESSORY.test(`${candidate.model} ${candidate.productType ?? ""}`);
   const fam = typfamilj(candidate.productType);
@@ -683,7 +689,9 @@ export function rankPages(
      * TYPEN. En sida som säger "sofa" är ingen sida om en fåtölj, hur väl den än nämner modellen: dess bild och dess mått är soffans.
      * Säger sidan ingenting om typen får den vara kvar, men sist bland dem som gör det (se TYP_OBEKRAFTAD).
      */
-    const typText = `${p.title} ${p.finalUrl}`;
+    // Utan märkes-, modell- och sajtnamn: "soffadirekt.se" och "SoffaDirekt" innehåller "soffa", och en FÅTÖLJ hos dem lästes därför som både fåtölj och
+    // soffa — och släpptes igenom som soffans sida (SoffaDirekt DJURSHOLM, 2026-12-12). Samma regel som lankbilder.ts.
+    const typText = utanNamn(`${p.title} ${p.finalUrl}`, [candidate.brand, candidate.model, p.finalUrl]);
     if (fam && motsagerTyp(typText, fam)) continue;
     const typFel = fam && !bekraftarTyp(typText, fam) ? TYP_OBEKRAFTAD : 0;
     const titleNamed = normalise(p.title).includes(model);
@@ -902,7 +910,7 @@ export async function resolveCandidateImages(
    * minnet medan väljaren skimrade i väntan på att jakten skulle bli klar för de ANDRA kandidaterna.
    */
   const franRegistret = register
-    ? await Promise.all(candidates.map(async (c) => [c.model, await registreradKandidatbild(c.brand, c.model, typfamilj(c.productType))] as const))
+    ? await Promise.all(candidates.map(async (c) => [c.model, await registreradKandidatbild(c.brand, c.model, registerTyp(c, candidates))] as const))
     : [];
   /**
    * Registrets träffar hålls SKILDA från jaktens.
@@ -1037,7 +1045,7 @@ export async function resolveCandidateImages(
    */
   if (register) {
     await registreraKandidatbilder(
-      out.filter((c) => c.imageUrl).map((c) => ({ brand: c.brand, model: c.model, typ: typfamilj(c.productType), url: c.imageUrl! })),
+      out.filter((c) => c.imageUrl).map((c) => ({ brand: c.brand, model: c.model, typ: registerTyp(c, candidates), url: c.imageUrl! })),
     );
   }
   for (const c of out) {
@@ -1133,7 +1141,23 @@ async function pickImages(
        */
       const fam = typfamilj(c.productType);
       let avvisadeFelTyp = 0;
+      const utforande = kravForKandidat(c, candidates);
+      // Ett annat korts längre namn ("Stockholm Premium" för "Stockholm") på sidan eller i bildens adress: bilden visar syskonet.
+      const syskon = langreSyskon(c.model, candidates.map((x) => x.model));
       for (const url of options) {
+        const syskonNamn = namnerSyskon([filnamnUr(url), hit.page.title, hit.page.finalUrl], syskon);
+        if (syskonNamn) {
+          avvisadeFelTyp++;
+          console.info(`[bild] ${c.model}: källan nämner ${syskonNamn}, ett annat förslag vars namn innehåller ${c.model} — ${url.slice(0, 80)}`);
+          continue;
+        }
+        // Utförandet (variantgrind.ts): sidan eller filnamnet ska säga kortets "3-sits". Prövas före hämtningen.
+        const variant = utforandeGrind(fam, utforande, [filnamnUr(url), hit.page.title, hit.page.finalUrl], [c.brand, c.model]);
+        if (!variant.ok) {
+          avvisadeFelTyp++;
+          console.info(`[bild] ${c.model}: ${variant.skal} — ${url.slice(0, 80)}`);
+          continue;
+        }
         /**
          * HÄMTNINGEN ÄR KONTROLLEN.
          *
@@ -1349,7 +1373,7 @@ async function searchTargets(
         .join(" ")
         .trim();
       if (!query) return [];
-      const model = normalise(c.model);
+      const model = normalise(basnamn(c.model));
       const out: SourceRef[] = [];
       for (let i = 0; i < SEARCH_ENGINES.length; i++) {
         // En motor till kostar 8 sekunder, och tiden är gemensam: den som redan är förbrukad tillhör
@@ -1436,7 +1460,7 @@ function hopTargets(missing: ModelCandidate[], pages: FetchedPage[], seen: Set<s
   const hop: SourceRef[] = [];
   const links = pages.flatMap((p) => p.links);
   for (const c of missing) {
-    const model = normalise(c.model);
+    const model = normalise(basnamn(c.model));
     if (!model) continue;
     const type = normalise(c.productType ?? "");
     /**
@@ -1484,7 +1508,7 @@ function hopTargets(missing: ModelCandidate[], pages: FetchedPage[], seen: Set<s
  * modellnamnet och redan betald. Att läsa måtten ur den kostar ingen sekund extra.
  */
 export async function resolveProductPage(
-  identity: { brand: string | null; model: string },
+  identity: { brand: string | null; model: string; productType?: string | null; utforande?: string | null },
   sources: SourceRef[],
   /** Möbelns färg, kanonisk. Sidor som bara nämner andra färger sorteras sist — se farg.ts. */
   farg: string | null = null,
@@ -1494,7 +1518,10 @@ export async function resolveProductPage(
     brand: identity.brand ?? "",
     model: identity.model,
     variant: null,
-    productType: null,
+    // Typen och utförandet är vad som stänger sidor om ANDRA möbler med samma namn ute (typfamilj + utforandeGrind i rankningen). Utan typ
+    // godkändes DJURSHOLM-fåtöljens sida för DJURSHOLM-soffan.
+    productType: identity.productType ?? null,
+    ...(identity.utforande !== undefined ? { utforande: identity.utforande } : {}),
     confidence: "strong",
     distinguishingDetail: null,
   };

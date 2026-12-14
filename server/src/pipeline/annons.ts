@@ -32,6 +32,8 @@ import { slugKey } from "../research/normalize.js";
 import { checkListingText, checkMaterialClaims, toAttributes, viewForVariant, type FactsView } from "../research/productFacts.js";
 import type { FactIssue, ProductFacts, SpecOk } from "../research/types.js";
 import { rowsCovered } from "../specHarvest.js";
+import { fyllGrundmatt } from "../grundmatt.js";
+import { kallaFel, rensaKallor, type Produkt } from "../kallkontroll.js";
 import type { CapturedImage, FurnitureIdentity, GeneratedListing, ListingAttribute, ListingResult } from "../types.js";
 
 const MATERIAL_LABEL = /(material|tyg|klädsel|träslag|läder|metall|fabric|ytbehandling|stomme|stoppning)/i;
@@ -128,6 +130,8 @@ function listingFromResearchOnly(
   view: FactsView,
   reason: string,
   startedAt: number,
+  /** Noten om uppskattade grundmått (grundmatt.ts), när några fyllts på. */
+  grundNote: string | null = null,
 ): ListingResult {
   const title = [identity.brand, identity.model].filter(Boolean).join(" ").trim();
   const missing: string[] = [];
@@ -158,7 +162,10 @@ function listingFromResearchOnly(
       sources: mergeSources(toSourceRefs(spec.sources), []),
       status: "partial",
       missingFields: missing,
-      missingNotes: [`Annonstexten kunde inte skrivas just nu (${reason}). Måtten och materialen är hämtade och belagda.`],
+      missingNotes: [
+        `Annonstexten kunde inte skrivas just nu (${reason}). ${grundNote ? "Måtten utan ca och materialen är hämtade." : "Måtten och materialen är hämtade och belagda."}`,
+        ...(grundNote ? [grundNote] : []),
+      ],
       warnings: ["structure_failed"],
       factCheck: factCheckOf(view),
       research: researchSummary(spec),
@@ -246,6 +253,24 @@ async function composeListing(args: {
   const view = viewForVariant(spec.productFacts, variant);
   const attributes = toAttributes(view);
   const researchSources = toSourceRefs(spec.sources);
+  const selected = resolution.kind === "seller_selected" ? resolution.selected : null;
+  const blockTypes = new Set(view.heldBack.map((h) => h.type));
+  /**
+   * Vilken möbel kortet gäller — mot den prövas varje länk. Se kallkontroll.ts: en sida om fåtöljen i samma serie får aldrig stå som källa
+   * för soffan, och ett grundmått som saknas (bredd) ska stå under "Måtten" som uppskattat, aldrig utebli.
+   */
+  const produkt: Produkt = {
+    productType: selected?.productType ?? spec.identity.category,
+    utforande: selected?.utforande,
+    variant: view.variant ?? selected?.variant,
+    brand,
+    model,
+  };
+  // Mått AI-läget självt märkt "uppskattat" ("Bredd 202 (uppskattat)") — bättre än typtabellen när en bredd saknas. Gäller bara samma modell.
+  const jobbId = currentCostScope()?.jobId ?? null;
+  const ext = jobbId ? getJobSync(jobbId)?.externalFacts : undefined;
+  const uppskattade = ext && slugKey(ext.model) === slugKey(model) ? ((ext.spec as { estimatedDimensions?: Array<{ type: string; value: number }> }).estimatedDimensions ?? []) : [];
+  const grundKontext = (...extra: Array<string | null | undefined>) => [selected?.productType, selected?.utforande, spec.identity.category, view.variant, selected?.variant, `${brand} ${model}`, ...extra];
   const facts: Pick<SellerCall & { kind: "ok" }, "productFacts" | "specTrace"> = { productFacts: spec.productFacts, specTrace: spec.summary };
 
   // Generatorn får VÅR research som underlag och söker inte själv. Identifieringens källor läggs
@@ -264,12 +289,17 @@ async function composeListing(args: {
   if (legacy.kind !== "ok" || !legacy.listing.result) {
     const reason = legacy.kind === "unavailable" ? legacy.reason : "oväntat svar";
     console.warn(`[annons] generatorn föll (${reason}) — annonsen byggs på forskningen ensam`);
-    return { kind: "ok", listing: listingFromResearchOnly(identity, spec, attributes, view, reason, startedAt), ...facts };
+    const ren = rensaKallor(attributes, produkt).rader;
+    const g = await fyllGrundmatt(ren, grundKontext(), blockTypes, uppskattade);
+    return { kind: "ok", listing: listingFromResearchOnly(identity, spec, withKinds(g.attributes), view, reason, startedAt, g.note), ...facts };
   }
 
   const result = legacy.listing.result;
-  const blockTypes = new Set(view.heldBack.map((h) => h.type));
-  const merged = withKinds(mergeResearchAttributes(attributes, result.attributes, { blockTypes }));
+  const rensad = rensaKallor(withKinds(mergeResearchAttributes(attributes, result.attributes, { blockTypes })), produkt);
+  if (rensad.rensade > 0) console.warn(`[annons] ${brand} ${model}: ${rensad.rensade} rad(er) hade en källa som gäller en annan möbel — länken togs bort`);
+  const grund = await fyllGrundmatt(rensad.rader, grundKontext(result.identity.category, result.identity.exactProduct, result.listing.title), blockTypes, uppskattade);
+  const merged = grund.added.length > 0 ? withKinds(grund.attributes) : rensad.rader;
+  if (grund.added.length > 0) console.info(`[annons] ${brand} ${model}: grundmått som saknades fylldes på som uppskattade: ${grund.added.join(", ")}`);
 
   // Texten får inte säga mer än raderna. Mått utan stöd och motsägande träslag tas bort ur beskrivningen.
   const dimCheck = checkListingText(result.listing.description, merged);
@@ -287,7 +317,8 @@ async function composeListing(args: {
     if (f === "newPrice") return retail === null;
     return true;
   });
-  const status = result.status === "fallback" ? "partial" : result.status;
+  // Ett uppskattat mått är inget belägg: kortet får inte stå som "Allt belagt med källa" så fort en rad är en gissning.
+  const status = result.status === "fallback" || (grund.added.length > 0 && result.status === "full") ? "partial" : result.status;
   const heldNote = view.heldBack.filter((h) => h.reason === "variant");
   const listing: ListingResult = {
     ...legacy.listing,
@@ -305,12 +336,22 @@ async function composeListing(args: {
       },
       attributes: merged,
       listing: { ...result.listing, description: matCheck.text || result.listing.description },
-      pricing: { ...result.pricing, retailPriceSek: retail, retailPriceSourceUrl: spec.retailPrice?.valueSek === retail ? spec.retailPrice?.sourceUrl ?? null : null },
-      sources: mergeSources(researchSources, result.sources),
+      pricing: {
+        ...result.pricing,
+        retailPriceSek: retail,
+        // Ett pris hos fel möbel är fel möbels pris: länken tas bort även om talet står kvar.
+        retailPriceSourceUrl: spec.retailPrice?.valueSek === retail && !kallaFel(spec.retailPrice?.sourceUrl, produkt) ? spec.retailPrice?.sourceUrl ?? null : null,
+      },
+      sources: mergeSources(researchSources, result.sources).filter((s) => !kallaFel(s.url, produkt)),
       status,
       missingFields,
       missingNotes: [
         ...(result.missingNotes ?? []).filter((n) => !/uppskatt/i.test(n) || !merged.some((a) => a.kind === "dimension")),
+        ...(grund.note ? [grund.note] : []),
+        // Rader utan länkad källa som INTE är uppskattningar: sidan de hämtades från gällde en annan möbel (till exempel fåtöljen i samma serie) eller gick inte att kontrollera.
+        ...(merged.some((a) => (a.kind === "dimension" || a.kind === "material") && !a.sourceUrl && !a.estimated && !a.fromSellers && !a.sellerEdited && a.verification === "unverified")
+          ? ["Några mått och material har ingen länkad källa: sidan de hittades på gällde inte just den här möbeln (till exempel en annan möbel i samma serie) eller gick inte att kontrollera. Kontrollera dem mot din egen möbel."]
+          : []),
         ...(spec.conflicts.length ? [`Källorna skiljer sig åt: ${spec.conflicts.join(" | ")}`] : []),
         ...(heldNote.length ? [`${heldNote.map((h) => h.label).join(", ")} skiljer sig mellan utförandena och visas när du valt variant.`] : []),
       ],
@@ -376,6 +417,7 @@ export async function byggAnnons(
       model,
       variant,
       productType: selected?.productType ?? null,
+      utforande: selected?.utforande ?? null,
       images: researchImages,
       confirmedBy: "seller",
       // Högst SPEC_MAX_START_PAGES sidor: kostnaden i en specsökning är sidorna som läses (≈0,25 SEK per IKEA-sida), inte tänkandet.

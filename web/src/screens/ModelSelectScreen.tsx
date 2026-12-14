@@ -86,7 +86,7 @@ export default function ModelSelectScreen({
               {/* Bild och namn, inget annat. Bilden ÄR jämförelsen — en säljare känner igen sin
                   möbel på en sekund och behöver inte läsa sig till skillnaden. */}
               {/* key: en ny adress är en ny bildruta med nytt läge. Se CandidatePhoto. */}
-              <CandidatePhoto key={c.imageUrl ?? "ingen"} url={c.imageUrl} searching={searchingImages} />
+              <CandidatePhoto key={c.imageUrl ?? "ingen"} url={c.imageUrl} searching={searchingImages} discontinued={c.discontinued === true} />
               <span className="candidate-name">{c.model}</span>
               <span className="candidate-chevron">
                 <ChevronRight size={18} />
@@ -157,7 +157,8 @@ const PHOTO_TIMEOUT_MS = 12_000;
  * bara tyst, och webbläsaren har ingen egen tidsgräns att erbjuda. Rutan får därför en egen, och
  * faller tillbaka på den stilla platshållaren när den löper ut.
  */
-function CandidatePhoto({ url, searching }: { url?: string | null; searching: boolean }) {
+function CandidatePhoto({ url, searching, discontinued = false }: { url?: string | null; searching: boolean; discontinued?: boolean }) {
+  const t = useT();
   const [state, setState] = useState<"laddar" | "klar" | "död">("laddar");
 
   // Läget nollställs INTE här (komponenten får i stället en ny `key` per adress). En förladdad bild hinner anropa onLoad före effekten; en nollställning satte då tillbaka "laddar", ingen ny
@@ -184,11 +185,22 @@ function CandidatePhoto({ url, searching }: { url?: string | null; searching: bo
           onLoad={() => setState("klar")}
           onError={() => setState("död")}
         />
+      ) : url === undefined && searching ? (
+        <span className="candidate-photo-empty is-searching" aria-hidden="true" />
       ) : (
-        <span
-          className={`candidate-photo-empty${url === undefined && searching ? " is-searching" : ""}`}
-          aria-hidden="true"
-        />
+        /* Ingen bild gick att hämta (servern sa null, bilden hängde, pollningen gav upp). En tom ruta säger inte varför — ett besked gör det. Modellen går fortfarande att välja på namnet. */
+        <span className="candidate-photo-empty candidate-photo-none">
+          {/* Ett tomt bildfält med streck över: läses som "ingen bild" även innan man hunnit läsa texten. */}
+          <svg className="candidate-photo-none-icon" width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="3" />
+            <circle cx="9" cy="10" r="1.6" />
+            <path d="M3.5 17l5-4.5 3.5 3 3-2.5 5.5 4.5" />
+            <path d="M4 3l16 18" />
+          </svg>
+          {/* En utgången modell har ofta ingen katalogbild kvar. Det är en förklaring, inget fel: säljaren ska förstå varför rutan är tom. */}
+          {discontinued && <span className="candidate-photo-badge">{t("Utgången modell")}</span>}
+          <span className="candidate-photo-note">{discontinued ? t("Ingen bild kunde hämtas") : t("Tyvärr kunde ingen bild hämtas")}</span>
+        </span>
       )}
     </span>
   );

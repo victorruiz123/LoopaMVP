@@ -73,9 +73,14 @@ export function facebookGroupPublishingEnabled(): boolean {
  * Det Facebook-konto profilen SKA vara inloggad på (kontots numeriska id). Satt = webbläsaren vägrar
  * köra med något annat konto i profilen. Tom = ingen kontroll. Två konton med samma namn på samma
  * maskin är precis det som hände 2026-09-25; det här är räcket mot att det händer igen.
+ *
+ * `-` betyder uttryckligen "ingen kontroll". Behövs för den allra första inloggningen på en NY profilkatalog
+ * (köpsökningens egen, via FACEBOOK_DATA_DIR): .env pekar annars på säljkontot, och ett tomt värde på
+ * kommandoraden är inte ett tillförlitligt sätt att stänga av det på alla plattformar.
  */
 export function facebookAccountId(): string | null {
-  return process.env.FACEBOOK_ACCOUNT_ID?.trim() || null;
+  const id = process.env.FACEBOOK_ACCOUNT_ID?.trim();
+  return id && id !== "-" ? id : null;
 }
 
 /** Synlig webbläsare. Behövs för inloggningen och för att titta på en torrkörning. */

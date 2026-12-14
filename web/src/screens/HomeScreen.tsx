@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FurnitureIdentity } from "../types";
 import { SearchIcon, CloseIcon } from "../components/icons";
 import Avatar from "../components/Avatar";
@@ -12,7 +12,7 @@ import HurFungerarDet from "../components/HurFungerarDet";
 import LetarDuMobel from "../components/LetarDuMobel";
 import HemFlikar from "../components/HemFlikar";
 import SprakKnapp from "../components/SprakKnapp";
-import MobelParad from "../components/MobelParad";
+import { Band, HeroScen, Steg } from "../components/HomeExtras";
 import { usePageTitle } from "../lib/pageTitle";
 import { useT } from "../lib/i18n";
 import { useViewMode } from "../lib/viewMode";
@@ -88,13 +88,14 @@ export default function HomeScreen({
   usePageTitle(null);
   const [query, setQuery] = useState("");
   const [hurOppen, setHurOppen] = useState(false);
-  // Intoningen när sidan öppnas, som på Om oss och Tjäna. Klassen tas bort när den spelats klart,
-  // så att brickor som dyker upp medan man söker inte väntar in sin fördröjning.
-  const [intro, setIntro] = useState(true);
-  useEffect(() => {
-    const t = window.setTimeout(() => setIntro(false), 1800);
-    return () => window.clearTimeout(t);
-  }, []);
+  const sokRef = useRef<HTMLInputElement>(null);
+  /** "Börja sälja": på telefonen ligger märkeslistan under hjälten, på datorn bredvid — i båda fallen
+      är nästa handling att välja märke, så knappen för blicken dit och ställer markören i sökfältet. */
+  const tillMarken = () => {
+    const ruta = document.getElementById("marken");
+    ruta?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+    window.setTimeout(() => sokRef.current?.focus({ preventScroll: true }), 450);
+  };
 
   /**
    * INBJUDAN. Kom besökaren via en väns länk (loopa.nu/?ref=KOD) blir sidan en inbjudan: rubriken
@@ -182,7 +183,8 @@ export default function HomeScreen({
   const exact = shown.some((n) => fold(n) === fold(typed));
 
   return (
-    <div className={`screen screen-light home ${intro ? "home-intro" : ""}`}>
+    <div className="screen screen-light home">
+      <div className="home-top">
       {/*
         Topplisten: ordmärket till vänster, profilen till höger.
 
@@ -195,13 +197,6 @@ export default function HomeScreen({
         ser före sidfoten. Den står till VÄNSTER om brickan av samma skäl som "Sälj" gör det i
         butikens topplist: profilen är radens ände, och något utanför den läser som om DEN vore det.
       */}
-      {/* Språkknappen: i raden på datorn, i en egen rad ovanför på telefonen — där fyller ordmärket,
-          flikarna och profilbrickan redan bredden. Se components/SprakKnapp. */}
-      {!dator && (
-        <div className="sprak-rad">
-          <SprakKnapp />
-        </div>
-      )}
       <div className={`home-bar ${partner && !partner.utanProvision ? "home-bar-partner" : ""}`}>
         {partner && !partner.utanProvision ? (
           /* En spårlänks partner (Skandiamäklarna) står bredvid vårt ordmärke i topplisten —
@@ -221,7 +216,7 @@ export default function HomeScreen({
         <HemFlikar aktiv="salj" />
         <div className="home-bar-hoger">
           {dator && !inbjuden && <LetarDuMobel varifran="/" variant="bar" />}
-          {dator && <SprakKnapp />}
+          <SprakKnapp />
           {/* Ingen knapp alls medan sessionen läses: att gissa fel i en tiondels sekund byter ut
               brickan framför ögonen på den som just siktat in sig på den. */}
           {!loading && (
@@ -288,16 +283,21 @@ export default function HomeScreen({
         )}
         {/* Vägen till förklaringen. En knapp och inte en textlänk: det är sidans andra handling
             efter att välja märke, och den som tvekar ska se att det finns någonstans att fråga. */}
-        <button className="home-hur-knapp" data-matt="salj_hur" onClick={() => setHurOppen(true)}>
-          {t("Hur fungerar det?")}
-        </button>
+        <div className="home-knappar">
+          <button className="home-start-knapp" data-matt="salj_start" onClick={tillMarken}>
+            {t("Börja sälja")}
+          </button>
+          <button className="home-hur-knapp" data-matt="salj_hur" onClick={() => setHurOppen(true)}>
+            {t("Hur fungerar det?")}
+          </button>
+        </div>
 
-        {/* Möblerna fyller ytan under löftet på datorn och ritas inte alls på en telefon, där det
-            inte finns någon yta att fylla — se `.mobel-parad` i styles.css. */}
-        {!inbjuden && <MobelParad />}
+        {/* Redesign: möblerna står nu på ett orange klot, med stämpel och SÅLD-märke, och syns även
+            på telefonen (mindre). Se HomeExtras.tsx. */}
+        {!inbjuden && <HeroScen />}
       </header>
 
-      <section className="home-marken" data-matt="salj_marken">
+      <section className="home-marken" id="marken" data-matt="salj_marken">
         <h2 className="home-marken-rubrik">{t("Vilket märke har din möbel?")}</h2>
 
         <div className="home-sok">
@@ -305,6 +305,7 @@ export default function HomeScreen({
             <SearchIcon />
           </span>
           <input
+            ref={sokRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t("Sök märke, t.ex. String eller HAY")}
@@ -390,6 +391,10 @@ export default function HomeScreen({
           {shown.length > 8 && <span className="home-marken-mer">{t("Skrolla för fler ↓")}</span>}
         </div>
       </section>
+      </div>{/* /home-top */}
+
+      <Band />
+      <Steg />
 
       {/*
         Vad det kostar, och vad det inte kostar.
@@ -403,13 +408,20 @@ export default function HomeScreen({
           för 12 000 kr kostar 2 400 kr att sälja — vilket är fel åt det håll som gör att man inte
           provar, och just på de möbler där det är mest värt att göra det. */}
       <section className="home-avgift" data-matt="salj_avgift">
-        <span className="home-avgift-tal">{LOOPA_PERCENT} %</span>
-        <p>
-          {t(
-            "av försäljningspriset går till Loopa, men aldrig mer än {tak}. Resten är ditt — och blir möbeln inte såld kostar det inget.",
-            { tak: formatSek(LOOPA_FEE_CAP_SEK) },
-          )}
-        </p>
+        <div className="home-wrap home-avgift-inre">
+          <h2 className="home-avgift-rubrik">{t("Vad det kostar")}</h2>
+          {/* Prislappen: hålet och snöret är det som gör den till en lapp och inte till en ruta. */}
+          <div className="prislapp">
+            <span className="prislapp-hal" aria-hidden="true" />
+            <span className="home-avgift-tal">{LOOPA_PERCENT} %</span>
+            <p>
+              {t(
+                "av försäljningspriset går till Loopa, men aldrig mer än {tak}. Resten är ditt — och blir möbeln inte såld kostar det inget.",
+                { tak: formatSek(LOOPA_FEE_CAP_SEK) },
+              )}
+            </p>
+          </div>
+        </div>
       </section>
 
       {/*
@@ -421,10 +433,15 @@ export default function HomeScreen({
         ingångar till samma vy på samma sida hade varit en upprepning, och den i toppen är den som
         faktiskt syns — den nedersta raden på en datorskärm är den man skrollat förbi.
       */}
-      {!dator && !inbjuden && <LetarDuMobel varifran="/" />}
+      {!dator && !inbjuden && (
+        <div className="home-wrap home-letar">
+          <LetarDuMobel varifran="/" />
+        </div>
+      )}
 
       <footer className="home-fot" data-matt="salj_fot">
-        <span className="home-wordmark">loopa</span>
+        <div className="home-wrap home-fot-inre">
+        <span className="home-wordmark home-fot-ordmark">loopa</span>
         {/* Adressen står här och inte bara i villkoren: den som undrar något som sidan inte svarar
             på ska hitta ett sätt att fråga utan att leta. */}
         <span className="home-fot-kontakt">
@@ -443,6 +460,9 @@ export default function HomeScreen({
             </a>
           ))}
         </nav>
+        </div>
+        {/* Jätteordmärket längst ned: loggan, oförändrad, men så stor att den bär sidfoten. */}
+        <div className="home-fot-jatte" aria-hidden="true">loopa</div>
       </footer>
 
       <HurFungerarDet open={hurOppen} onClose={() => setHurOppen(false)} />

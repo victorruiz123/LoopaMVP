@@ -236,7 +236,9 @@ export async function createConditionOnlyJob(
 /** Svaret från Googles AI-läge, till servern som översätter det till kandidater. `failed`: frågan kom inte fram till något svar. */
 export async function postExternalIdentification(
   jobId: string,
-  payload: { answer: string; links: string[]; specsPending?: boolean; imagesPending?: boolean } | { failed: string },
+  payload:
+    | { answer: string; links: string[]; specsPending?: boolean; imagesPending?: boolean; furnitureType?: string; forslagLankar?: Array<{ rubrik: string; lankar: string[] }> }
+    | { failed: string },
 ): Promise<{ items: Array<{ model: string; productType: string | null; undertyp?: string | null }> }> {
   const res = await authFetch(`/api/jobs/${jobId}/external-identification`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
   const body = await json<{ items?: Array<{ model: string; productType: string | null; undertyp?: string | null }> }>(res);

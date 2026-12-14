@@ -154,12 +154,17 @@ const ORIGINAL_MAX_BREDD_MOT_HOJD = 2.6;
  * Originalet bakom en bild i Googles bildrader (serpapi/bildrader.ts): hela möbeln i full upplösning, medan rutan i raden ofta är beskuren och ibland bara 200 px bred.
  * Ett brett original skulle falla på bannerspärren. Här kommer bilden ur Googles träffar för modellen, så den fylls i stället ut med vitt till 4:3, som är kortets form.
  */
-export async function lokalOriginalbild(url: string): Promise<string | null> {
+export async function lokalOriginalbild(url: string, referer: string | null = null): Promise<string | null> {
   if (!/^https:\/\//i.test(url)) return null;
   const namn = filnamn(`original:${url}`);
   const abs = path.join(kandidatbilderDir(), namn);
   if (existsSync(abs) && (await miniatyrDuger(abs))) return `${URL_PREFIX}/${namn}`;
-  return await hamta(url, null, abs, namn, sparaOriginal);
+  // En hämtning som redan pågår (förvärmningen medan svaret översätts, se serpapi/bildrader.ts) väntas in i stället för att startas en gång till.
+  const pagaende = pagar.get(namn);
+  if (pagaende) return await pagaende;
+  const arbete = hamta(url, referer, abs, namn, sparaOriginal).finally(() => pagar.delete(namn));
+  pagar.set(namn, arbete);
+  return await arbete;
 }
 
 async function sparaOriginal(ra: Buffer, abs: string, namn: string): Promise<string | null> {
@@ -302,7 +307,16 @@ async function skrivMiniatyr(miniatyr: Buffer, abs: string, namn: string): Promi
  * andrahandsannons källarbild för IKEA NORRNÄS och matstolen för IKEA NORDVIKEN-BARSTOLEN. Ett nytt namn gör att alla gamla poster slutar gälla. Appens (Googles bildsök) poster ligger
  * under egna nycklar ("g:…", se pipeline/identify.ts) och skrivs bara av bilder som klarat ALLA kontroller.
  */
-const REGISTER_FIL = () => path.join(kandidatbilderDir(), "register.v6.json");
+/**
+ * `register.v6.json`: två ändringar bar det namnet var för sig. 2026-11-12: v5 bar bilder som valts UTAN beskrivning och säljarens foto, och nyckeln skilde inte två möbler med samma namn åt
+ * (IKEA PREBEN). 2026-12-09: v5 bar bilder som valts utan kategorikontroll (kategorigrind.ts); kortet för Soffadirekt Stockholm (en soffa) fick en fåtölj.
+ *
+ * `register.v7.json` (2026-12-11): utan variantkontroll (variantgrind.ts), under en nyckel utan antal sitsar.
+ *
+ * `register.v8.json` (2026-12-14): de två kedjorna slogs ihop. Bilder sparade under den ena saknar den andras skydd, så registret börjar om: varje ny post har kategori-, variant- och
+ * underlagskontrollen, och nyckeln bär typ, utförande och generation (registerTyp i referensbild.ts).
+ */
+const REGISTER_FIL = () => path.join(kandidatbilderDir(), "register.v8.json");
 
 let register: Map<string, string> | null = null;
 

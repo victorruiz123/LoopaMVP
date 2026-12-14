@@ -8,6 +8,22 @@
 # rutt som glöms bort ger ett fel som ser ut som något helt annat — en vit sida, eller
 # marknadssajten där butiken skulle stå. Deployas de tillsammans kan de inte glida isär.
 
+# ─── INNAN DU DEPLOYAR: kontrollera mot live ───────────────────────────────
+#
+# Den här filen och loopa-router.js ska vara EXAKT vad som kör i Cloudflare. De var det inte
+# 2026-11-19: rutten /api/serpapi/* saknades live, så loopa.nu/api/serpapi/status svarade
+# marknadssajtens HTML (200 text/html). Webbens brygga läste det som "SerpApi av" och uppladdningen
+# föll tyst tillbaka på den gamla identifieringen — inget fel hos säljaren, inget i serverloggen,
+# för förfrågan nådde aldrig servern. Samtidigt fanns fem rutter live som inte stod här, och
+# Workerns kod live hade två omdirigeringar (www, /company) som saknades i alla lokala kopior.
+# En `wrangler deploy` från en sådan kopia skriver över live-koden.
+#
+#   node kolla-rutter.mjs --live    FÖRE deploy: jämför rutter OCH kod mot live. Avbryt om den klagar.
+#   node kolla-rutter.mjs           EFTER deploy (och efter varje utrullning, rulla-ut.sh kör den):
+#                                   varje /api/-rutt ska nå servern, inte marknadssajten.
+#
+# Lägger du till en rutt i dashboarden: lägg in den HÄR också, annars är nästa deploy en gissning.
+
 name = "loopa-router"
 main = "loopa-router.js"
 compatibility_date = "2026-01-01"

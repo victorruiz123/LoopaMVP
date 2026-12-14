@@ -47,6 +47,7 @@ import { flyttadAdress } from "./butik/seo.js";
 import { handleAffar, handleAffarPublic } from "./affar/routes.js";
 import { handleAdress } from "./adress.js";
 import { handleEfterlysning, handleEfterlysningPublic } from "./efterlysning/routes.js";
+import { handleHitta } from "./hitta/routes.js";
 import { startEfterlysningSweeper } from "./efterlysning/matcher.js";
 import { migrateBevakningar } from "./efterlysning/migrate.js";
 import { store as affarStore } from "./affar/store.js";
@@ -2503,6 +2504,14 @@ const server = http.createServer(async (req, res) => {
       }
 
       /**
+       * Köpsökningen ("Hitta"): beskriv vad du vill ha, vi söker över alla marknadsplatser. Publik av samma skäl
+       * som efterlysningen; skydden mot missbruk (tak per besökare, samtidiga sökningar, AI-budget) ligger i hitta/routes.ts.
+       */
+      if (segments[1] === "hitta") {
+        if (await handleHitta(segments.slice(2), req, res)) return;
+      }
+
+      /**
        * EN grind framför hela /api.
        *
        * Tidigare krävde ingen av de här vägarna något alls — nyckeln skyddade bara /v1/condition.
@@ -2549,8 +2558,15 @@ const server = http.createServer(async (req, res) => {
         const iFlodet =
           (segments[1] === "jobs" && (segments[3] !== "tradera" || req.method === "GET")) ||
           (segments[1] === "price" && segments.length === 2) ||
-          segments[1] === "serpapi";
-        if (!iFlodet) return sendJson(res, 401, { error: "Inloggning krävs." });
+          // Gäster har samma SerpApi-flöde som inloggade; LOOPA_SERPAPI_GAST=0 stänger (se serpApiForGuests).
+          (segments[1] === "serpapi" && (await import("./serpapi/session.js")).serpApiForGuests());
+        if (!iFlodet) {
+          // Utan raden syns det ingenstans varför en uppladdning gick den gamla vägen.
+          if (segments[1] === "serpapi" && segments[2] === "status") {
+            console.info("[serpapi] flödet är av för en gäst (inte inloggad): uppladdningen går den gamla vägen. LOOPA_SERPAPI_GAST=0 är satt.");
+          }
+          return sendJson(res, 401, { error: "Inloggning krävs." });
+        }
       }
 
       /**
@@ -3357,12 +3373,18 @@ const server = http.createServer(async (req, res) => {
       }
       // PROTOTYP: identifieringen gjordes av appens webbvy mot Googles AI-läge. Se externalIdentify.ts.
       if (segments.length === 4 && segments[3] === "external-identification" && req.method === "POST") {
-        const body = await readJsonBody<{ answer?: unknown; links?: unknown; failed?: unknown; specsPending?: unknown; imagesPending?: unknown }>(req, 400 * 1024);
+        const body = await readJsonBody<{ answer?: unknown; links?: unknown; failed?: unknown; specsPending?: unknown; imagesPending?: unknown; furnitureType?: unknown; forslagLankar?: unknown }>(req, 400 * 1024);
         if (typeof body.failed === "string") return sendJson(res, 200, { ok: await failExternalIdentification(segments[2], body.failed) });
         const answer = typeof body.answer === "string" ? body.answer : "";
         const links = Array.isArray(body.links) ? body.links.filter((l): l is string => typeof l === "string") : [];
         if (answer.trim().length < 40) return sendJson(res, 400, { error: "answer krävs" });
-        const r = await applyExternalIdentification(segments[2], answer, links, { specsPending: body.specsPending === true, imagesPending: body.imagesPending === true });
+        // Möbeltypen och källsidorna per förslag, när frågan ställdes före jobbet. Bara kända typer; källsidorna gäller bara om de också står bland länkarna (applyExternalIdentification).
+        const furnitureType = typeof body.furnitureType === "string" && ["fåtölj", "soffa", "stol", "bord", "säng"].includes(body.furnitureType) ? body.furnitureType : undefined;
+        const forslagLankar = (Array.isArray(body.forslagLankar) ? (body.forslagLankar as Array<{ rubrik?: unknown; lankar?: unknown }>) : [])
+          .slice(0, 8)
+          .filter((f) => typeof f?.rubrik === "string" && Array.isArray(f.lankar))
+          .map((f) => ({ rubrik: (f.rubrik as string).slice(0, 160), lankar: (f.lankar as unknown[]).filter((l): l is string => typeof l === "string").slice(0, 8) }));
+        const r = await applyExternalIdentification(segments[2], answer, links, { specsPending: body.specsPending === true, imagesPending: body.imagesPending === true, furnitureType, forslagLankar });
         return sendJson(res, "error" in r ? 409 : 200, r);
       }
       // PROTOTYP: möbeltypen ur säljarens omslagsbild, innan appen ställer frågan till AI-läget.

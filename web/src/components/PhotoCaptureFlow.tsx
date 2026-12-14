@@ -68,6 +68,34 @@ function markIntroSeen(): void {
 
 type Phase = "intro" | "step" | "review";
 
+/**
+ * Tipsen är INTE en följd (man kan fota i vilken ordning som helst), så de får ikoner och inte
+ * siffror — siffror hade sagt "först det här, sedan det där".
+ */
+function TipIkon({ index }: { index: number }) {
+  const props = { viewBox: "0 0 32 32", width: 26, height: 26, fill: "none", stroke: "currentColor", strokeWidth: 2.6, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
+  if (index === 0)
+    return (
+      <svg {...props}>
+        <circle cx="16" cy="16" r="5.5" />
+        <path d="M16 3v4M16 25v4M3 16h4M25 16h4M6.8 6.8l2.8 2.8M22.4 22.4l2.8 2.8M25.2 6.8l-2.8 2.8M9.6 22.4l-2.8 2.8" />
+      </svg>
+    );
+  if (index === 1)
+    return (
+      <svg {...props}>
+        <path d="M5 11V5h6M21 5h6v6M27 21v6h-6M11 27H5v-6" />
+        <rect x="11" y="12" width="10" height="8" rx="2" />
+      </svg>
+    );
+  return (
+    <svg {...props}>
+      <circle cx="14" cy="14" r="8" />
+      <path d="M20 20l7 7" />
+    </svg>
+  );
+}
+
 const TIPS: Array<{ title: string; text: string }> = [
   { title: "Gott om ljus", text: "Öppna gardinerna, ingen blixt." },
   { title: "Hela möbeln syns", text: "Backa så att den får plats." },
@@ -77,6 +105,8 @@ const TIPS: Array<{ title: string; text: string }> = [
 export interface PhotoCaptureFlowProps {
   /** Säljaren har minst fem bilder och trycker på knappen i granskningen. */
   onDone: (shots: GuideShot[]) => void;
+  /** Omslagsfotot är taget eller bytt. Anroparen kan börja arbeta på det medan resten fotograferas. */
+  onCover?: (dataUrl: string) => void;
   /** Vägen ut ur guiden. Har säljaren tagit bilder frågas först om de får kastas. */
   onExit: () => void;
   /** Texten på knappen i granskningen. */
@@ -94,6 +124,7 @@ export interface PhotoCaptureFlowProps {
 
 export default function PhotoCaptureFlow({
   onDone,
+  onCover,
   onExit,
   submitLabel,
   alwaysShowIntro = false,
@@ -176,6 +207,7 @@ export default function PhotoCaptureFlow({
     shotsRef.current = next;
     setShots(next);
     setNote(null);
+    if (forStep?.id === "cover") onCover?.(dataUrl);
     return true;
   }
 
@@ -317,7 +349,7 @@ export default function PhotoCaptureFlow({
         <ol className="pg-tips">
           {TIPS.map((tip, i) => (
             <li key={tip.title} className="pg-tip">
-              <span className="pg-tip-nr" aria-hidden="true">{i + 1}</span>
+              <span className="pg-tip-nr" aria-hidden="true"><TipIkon index={i} /></span>
               <span>
                 <strong>{t(tip.title)}</strong>
                 <span className="pg-tip-text">{t(tip.text)}</span>

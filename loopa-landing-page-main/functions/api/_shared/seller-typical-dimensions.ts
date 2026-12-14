@@ -77,6 +77,8 @@ export interface TypicalDimensions {
   attributes: ProductAttribute[]
   /** Vad uppskattningen utgår från, i klartext: "en matstol". */
   basis: string
+  /** Möbeln mäts längd × bredd (bord, sängar, mattor) i stället för bredd × djup. */
+  lengthFirst: boolean
 }
 
 /**
@@ -96,6 +98,7 @@ export function typicalDimensions(context: Array<string | null | undefined>): Ty
   if (kind.seatHeight) rows.push(['sitthojd', 'Sitthöjd', kind.seatHeight])
   return {
     basis: kind.name,
+    lengthFirst: !!kind.lengthFirst,
     attributes: rows.map(([key, label, value]) => ({ key, label, value: cm(value), sourceUrl: null, estimated: true })),
   }
 }
@@ -103,4 +106,19 @@ export function typicalDimensions(context: Array<string | null | undefined>): Ty
 /** Noten som följer med uppskattningen. Samma mening överallt: annonsen, kortet och chatten. */
 export function estimatedDimensionsNote(basis: string): string {
   return `Måtten kunde inte beläggas mot någon källa. De som visas är uppskattade utifrån typiska mått för ${basis} — kontrollera dem med tumstock innan du publicerar.`
+}
+
+/** "Bredd", "Bredd och Höjd", "Bredd, Djup och Höjd" — raderna en not talar om. */
+function listLabels(labels: string[]): string {
+  if (labels.length <= 1) return labels.join('')
+  return `${labels.slice(0, -1).join(', ')} och ${labels[labels.length - 1]}`
+}
+
+/**
+ * Noten när BARA några av måtten är uppskattade. De andra är belagda, och noten ska säga vilka som inte är det —
+ * annars läser säljaren "uppskattade" som att allt i listan är en gissning.
+ */
+export function estimatedRowsNote(labels: string[], basis: string): string {
+  const flera = labels.length > 1
+  return `${listLabels(labels)} gick inte att belägga mot någon källa. ${flera ? 'De' : 'Det'} visas med "ca", uppskattade utifrån typiska mått för ${basis} — kontrollera ${flera ? 'dem' : 'det'} med tumstock innan du publicerar.`
 }

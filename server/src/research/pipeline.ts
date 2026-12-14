@@ -19,6 +19,7 @@ import { readFile } from "node:fs/promises";
 import sharp from "sharp";
 import type { SourceRef } from "../candidateImages.js";
 import { forIdentification } from "../imageRoles.js";
+import { kallaFel, type Produkt } from "../kallkontroll.js";
 import type { CapturedImage, ListingAttribute, ModelCandidate } from "../types.js";
 import {
   IDENTIFY_DEADLINE_MS,
@@ -716,6 +717,8 @@ export interface SpecInput {
   model: string;
   variant?: string | null;
   productType?: string | null;
+  /** Utförandet kortet gäller ("3-sits"). Bara soffor; används av källkontrollen (kallkontroll.ts). */
+  utforande?: string | null;
   sellerNote?: string | null;
   images: ResearchImage[];
   confirmedBy: "seller" | "identification";
@@ -971,9 +974,21 @@ async function finishSpecs(
 
   const parseMs = Date.now() - parseStart;
   const verifyStart = Date.now();
+  /**
+   * Vilken möbel adresserna ska passa mot. Säljarens/identifieringens typ går före svarets egen, som kan vara ett annat ord för samma sak
+   * eller tomt. Utan en känd typ görs ingen typkontroll — se kallkontroll.ts.
+   */
+  const produkt: Produkt = {
+    productType: input.productType ?? identity.category,
+    utforande: input.utforande,
+    variant: input.variant ?? identity.variant,
+    brand: input.brand,
+    model: identity.model || input.model,
+  };
   const verified = await verifyClaims({
     brand: input.brand,
     model: identity.model || input.model,
+    produkt,
     knownUrls,
     claimedUrls,
     dimensions: dimensions0,
@@ -989,13 +1004,15 @@ async function finishSpecs(
   const priceUrl = cleanUrl(j.retailPriceSourceUrl);
   if (typeof j.retailPriceSek === "number" && Number.isFinite(j.retailPriceSek) && j.retailPriceSek >= 50 && j.retailPriceSek <= 300_000) {
     const known = !!priceUrl && (knownUrls.has(priceUrl) || claimedUrls.has(priceUrl)) && !isMarketplace(priceUrl);
-    if (known) retailPrice = { valueSek: Math.round(j.retailPriceSek), sourceUrl: priceUrl, verification: knownUrls.has(priceUrl!) ? "cited" : "unverified" };
-    else verified.rejected.push({ what: `nypris ${j.retailPriceSek} kr`, why: priceUrl ? `källan ${priceUrl} är okänd eller en begagnatsajt` : "ingen källa" });
+    // Ett pris hos fåtöljen är fåtöljens pris. Hellre inget nypris än ett från fel möbel.
+    const felMobel = priceUrl ? kallaFel(priceUrl, produkt) : null;
+    if (known && !felMobel) retailPrice = { valueSek: Math.round(j.retailPriceSek), sourceUrl: priceUrl, verification: knownUrls.has(priceUrl!) ? "cited" : "unverified" };
+    else verified.rejected.push({ what: `nypris ${j.retailPriceSek} kr`, why: felMobel ? `källan ${priceUrl}: ${felMobel}` : priceUrl ? `källan ${priceUrl} är okänd eller en begagnatsajt` : "ingen källa" });
   }
 
   // Källorna som visas: aldrig en död adress, en bildfil eller en omdirigering — de duger inte att klicka på.
   const unlinkable = new Set(verified.unlinkable);
-  const linkable = (u: string) => !unlinkable.has(u) && !isImageAssetUrl(u);
+  const linkable = (u: string) => !unlinkable.has(u) && !isImageAssetUrl(u) && !kallaFel(u, produkt);
   const sources = buildSources(
     [
       ...trace.citations.filter((c) => linkable(c.url)).map((c) => ({ url: c.url, title: c.title, cited: true })),

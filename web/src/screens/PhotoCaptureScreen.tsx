@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import PhotoCaptureFlow from "../components/PhotoCaptureFlow";
+import { startaTidigt } from "../lib/tidigAi";
 import type { CapturedShot } from "../api";
 import type { FurnitureIdentity } from "../types";
 import { GUIDE_STEPS, newShotId, toPayload, type GuideShot } from "../lib/photoGuide";
@@ -31,7 +32,7 @@ function fromCaptured(shots: CapturedShot[] | undefined): GuideShot[] | undefine
 }
 
 export default function PhotoCaptureScreen({
-  identity: _identity,
+  identity,
   initialShots,
   onBack,
   onCaptured,
@@ -46,6 +47,8 @@ export default function PhotoCaptureScreen({
   return (
     <PhotoCaptureFlow
       initialShots={initial}
+      // AI-läget får frågan redan nu, med omslaget och märket (lib/tidigAi.ts): svaret väntar in resten av fotograferingen.
+      onCover={(dataUrl) => startaTidigt(identity.brand ?? "", dataUrl)}
       onExit={onBack}
       onDone={(chosen) => {
         const payload = toPayload(chosen);

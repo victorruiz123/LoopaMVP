@@ -168,6 +168,34 @@ export function collectLinks(resp: Json, ...extraTexts: string[]): string[] {
   return [...out].filter((u) => new URL(u).pathname.length > 1).slice(0, 60);
 }
 
+const ENTITETER: Record<string, string> = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", nbsp: " " };
+const avkodaEntiteter = (s: string): string =>
+  s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (hela, e: string) => (e[0] === "#" ? String.fromCodePoint(Number(e[1] === "x" || e[1] === "X" ? `0${e.slice(1)}` : e.slice(1))) : ENTITETER[e.toLowerCase()] ?? hela));
+
+/**
+ * Länkarna svaret NAMNGER, ur den råa resultatsidan (search_metadata.raw_html_file, ingår i samma sökning). SerpApis tolkade data bär länktexten ("Länk: Portofino 3-sitssoffa på SoffaDirekt")
+ * men inte adressen (mätt 2026-12-11: fyra förslag med var sin sida, ingen adress i text_blocks, markdown eller references). Bara ankare vars text står i svaret räknas: sidan har hundratals
+ * andra länkar. Ordningen är sidans. Ren funktion.
+ */
+export function lankarUrSida(html: string, svar: string): string[] {
+  const nyckel = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  const hela = nyckel(svar);
+  const out = new Set<string>();
+  for (const m of html.replace(/<!--[\s\S]*?-->/g, "").matchAll(/<a\b[^>]*?\shref="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)) {
+    const text = nyckel(avkodaEntiteter(m[2].replace(/<[^>]*>/g, " ")));
+    if (text.length < 8 || !hela.includes(text)) continue;
+    try {
+      let u = new URL(avkodaEntiteter(m[1]), "https://www.google.com");
+      if (/(^|\.)google\.[a-z.]+$/i.test(u.hostname) && u.pathname === "/url") u = new URL(u.searchParams.get("url") ?? u.searchParams.get("q") ?? "");
+      u.hash = "";
+      if (/^https?:$/.test(u.protocol) && !BAD_HOST.test(u.hostname) && u.pathname.length > 1) out.add(u.href);
+    } catch {
+      /* ogiltig adress: hoppa över */
+    }
+  }
+  return [...out].slice(0, 60);
+}
+
 /** Rådata ur Googles bildsök i samma form som skalets IMAGE_ROWS_JS: miniatyrens adress, sidans titel, storlek. Servern väljer och kontrollerar (externalImages.ts). */
 export function imageRows(resp: Json): Array<{ src: string; alt: string; w: number; h: number; source?: string; page?: string }> {
   const rows = Array.isArray(resp?.images_results) ? (resp.images_results as Json[]) : [];

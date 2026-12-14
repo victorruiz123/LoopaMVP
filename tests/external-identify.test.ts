@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { attributeSources, cleanExternalLinks, cleanModelName, clipReason, inferProductType, parseAlternatives, pickCategory, pickModelPage } from "../server/src/externalIdentify.js";
+import { attributeSources, cleanExternalLinks, cleanModelName, clipReason, inferProductType, oversattning, parseAlternatives, pickCategory, pickModelPage } from "../server/src/externalIdentify.js";
 
 // Länkarna så som de kom ur Googles sida i körning 8.
 const LINKS = [
@@ -163,4 +163,27 @@ test("cleanModelName tar bort parenteser: 'Impulse (med breda armstöd)' är Imp
   assert.equal(cleanModelName("Sits Brandon (Fåtölj / Fåtölj XL)", "Sits"), "Brandon");
   assert.equal(cleanModelName("Stella (Standard / Wide) Armchair", "Sits"), "Stella");
   assert.equal(cleanModelName("(Armchair)", "Sits"), "(Armchair)", "bara en parentes: det ursprungliga behålls");
+});
+
+test("översättningen av identifieringen: utan måttavsnitt bara förslagens fält (mått, material och källor blev alltid tomma och kastades); med avsnittet hela schemat som förut", () => {
+  type Schema = { properties: Record<string, unknown>; required: string[] };
+  const svar = ["1. Sits Impulse — hög säkerhet (90 %)", "2. Sits Brandon — medel", "3. Sits Stella — låg", "4. Sits Jenny — låg", "https://sits.eu/collection/impulse/"].join("\n");
+  const kort = oversattning(svar);
+  assert.equal(kort.helSpec, false);
+  assert.deepEqual(Object.keys((kort.schema as Schema).properties).sort(), ["alternatives", "confidenceReason", "identity"]);
+  assert.deepEqual([...(kort.schema as Schema).required].sort(), ["alternatives", "confidenceReason", "identity"]);
+  // Reglerna för förslagen står kvar ordagrant; reglerna för fält schemat inte har är borta.
+  assert.match(kort.system, /identity\.model är förslag 1 utan märket/);
+  assert.match(kort.system, /75 % eller mer → high/);
+  assert.match(kort.system, /Samma modell i en annan STORLEK/);
+  assert.match(kort.system, /är ett EGET förslag var/);
+  assert.doesNotMatch(kort.system, /sourcesUsed|Mått och material tas bara/);
+
+  // Ett äldre appskal som frågar mått för förslag 1 i samma svar: hela schemat och hela prompten, som förut.
+  const hel = oversattning(`${svar}\n\nMÅTT OCH MATERIAL FÖR FÖRSLAG 1\nBredd: 81 cm`);
+  assert.equal(hel.helSpec, true);
+  const p = (hel.schema as Schema).properties;
+  for (const f of ["identity", "dimensions", "materials", "sourcesUsed", "alternatives", "confidenceReason"]) assert.ok(f in p, f);
+  assert.match(hel.system, /Mått och material tas bara ur avsnittet "MÅTT OCH MATERIAL FÖR FÖRSLAG 1"/);
+  assert.match(hel.system, /sourcesUsed = länkarna svaret stöder sig på/);
 });

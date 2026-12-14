@@ -24,6 +24,7 @@
  * Begagnatsajter hämtar vi aldrig själva (villkoren förbjuder det); Google får läsa dem.
  */
 
+import { kallaFel, type Produkt } from "../kallkontroll.js";
 import { htmlToText } from "../specHarvest.js";
 import { PAGE_VERIFY_BUDGET_MS, PAGE_VERIFY_ENABLED, PAGE_VERIFY_MAX_PAGES, PAGE_VERIFY_TIMEOUT_MS } from "./config.js";
 import { isMarketplace, slugKey } from "./normalize.js";
@@ -184,6 +185,11 @@ function modelOnPage(page: string, model: string, brand: string | null): boolean
 export interface VerifyInput {
   brand: string | null;
   model: string;
+  /**
+   * Möbeln adresserna ska passa mot (typ och utförande). En sida om en ANNAN möbel med samma modellnamn — SoffaDirekts DJURSHOLM-fåtölj för en
+   * DJURSHOLM-soffa — är varken länkbar eller verifierad, även när modellnamnet står på den. Utelämnad eller utan känd typ: ingen kontroll.
+   */
+  produkt?: Produkt;
   /** Adresser anropet bevisligen besökte eller citerade (verktygens egna steg). */
   knownUrls: Set<string>;
   /**
@@ -249,7 +255,8 @@ export async function verifyClaims(input: VerifyInput): Promise<VerifyResult> {
 
   // Steg 2: sidorna. Unika adresser; begagnatsajter och bildfiler hämtas aldrig av oss.
   const claimUrls = [...new Set([...dims, ...mats, ...input.facts].map((x) => x.sourceUrl).filter((u): u is string => !!u))];
-  const toFetch = enabled ? claimUrls.filter((u) => !isMarketplace(u) && !isImageAssetUrl(u)).slice(0, PAGE_VERIFY_MAX_PAGES) : [];
+  // En sida om fel möbel hämtas inte heller: den får ändå ingen länk (judge nedan), och sidhämtningen har en budget att dela.
+  const toFetch = enabled ? claimUrls.filter((u) => !isMarketplace(u) && !isImageAssetUrl(u) && !kallaFel(u, input.produkt)).slice(0, PAGE_VERIFY_MAX_PAGES) : [];
   const pages = new Map<string, PageFetchResult>();
   for (const u of claimUrls) if (isMarketplace(u) || isImageAssetUrl(u)) pages.set(u, "unsupported");
   let pagesRead = 0;
@@ -287,6 +294,9 @@ export async function verifyClaims(input: VerifyInput): Promise<VerifyResult> {
   const judge = (url: string | null, test: (page: string) => boolean): Judgement => {
     if (!url) return { level: "unverified", link: false, why: "ingen adress, bara citat" };
     if (isImageAssetUrl(url)) return { level: "unverified", link: false, why: "adressen är en bildfil" };
+    // Före allt annat, också före "verktyget besökte den": att modellen LÄSTE fåtöljens sida gör den inte till soffans källa.
+    const fel = kallaFel(url, input.produkt);
+    if (fel) return { level: "unverified", link: false, why: fel };
     const byTool = toolConfirmed(url);
     const isKnown = known(url);
     if (!enabled) return { level: isKnown ? "cited" : "unverified", link: true, why: "verifiering av" };

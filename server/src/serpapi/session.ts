@@ -29,9 +29,10 @@ export interface Turn {
   continued: boolean;
   withImage: boolean;
   error?: string;
-  /** Adressen till SerpApis råa sida för sökningen; där ligger Googles bildrader (bildrader.ts). */
+  /** Bara i bildtestet (bildtest.ts): bilderna och toppfälten i SerpApis svar. */
+  bilder?: import("./bildtest.js").SvarsBild[];
+  falt?: string[];
   raHtml?: string | null;
-  /** Antal bilder som lästes ur bildraderna. */
   googleBilder?: number;
 }
 
@@ -147,6 +148,14 @@ export function publicBase(): string | null {
     return null;
   }
   return loopa;
+}
+
+/**
+ * Får en gäst (inte inloggad) använda SerpApi-flödet? Ja, som förval: gäster har samma flöde som inloggade (2026-11-25), och loopa.nu släpper igenom /api/serpapi (2026-12-11).
+ * Varje samtal kostar sökningar och en gästtoken går att hämta hur många gånger som helst, så LOOPA_SERPAPI_GAST=0 stänger för gäster. Taket per ägare och dygnstaket gäller alla.
+ */
+export function serpApiForGuests(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.LOOPA_SERPAPI_GAST?.trim() !== "0";
 }
 
 // --- Taken ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------

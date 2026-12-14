@@ -250,13 +250,6 @@ export default function OmOssScreen() {
 
   return (
     <div className="om-oss">
-      {/* Språkknappen ovanför raden i mobilvyn, i raden i datorvyn — samma val som startsidan gör, så att
-          flikarna står på exakt samma ställe på alla tre sidorna. Se components/SprakKnapp. */}
-      {!dator && (
-        <div className="oo-wrap sprak-rad sprak-rad-oo">
-          <SprakKnapp />
-        </div>
-      )}
       <div className="oo-wrap oo-bar">
         <a
           href="/"
@@ -269,7 +262,7 @@ export default function OmOssScreen() {
           loopa
         </a>
         <HemFlikar aktiv="om-oss" />
-        {dator && <SprakKnapp />}
+        <SprakKnapp />
       </div>
 
       {/* Hero */}
@@ -279,10 +272,6 @@ export default function OmOssScreen() {
 
         <div className="oo-wrap oo-hero-grid">
           <div className="oo-rise">
-            <span className="oo-eyebrow">
-              <span className="oo-pulse" />
-              {a.eyebrow}
-            </span>
             <h1 className="oo-h1">
               {a.titleLine1}{" "}
               <span className="oo-accent oo-underline-wrap">

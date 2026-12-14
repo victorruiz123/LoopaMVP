@@ -135,27 +135,61 @@ export function parseDimensions(attributes: ListingAttribute[], archetype: Arche
   let height: number | null = null;
   let length: number | null = null;
   let combined: [number, number, number] | null = null;
+  /**
+   * Axlar vars tal är UPPSKATTADE (en rad med "ca"): de ritas med streckad linje och "ca" i etiketten, precis som ett mått som saknas helt.
+   * Annars stod "202 cm" ritat som ett belagt mått bredvid en lista som säger "ca 202 cm" (2026-12-12).
+   */
+  const skattad = new Set<"width" | "depth" | "height">();
+  let combinedSkattad = false;
+  let lengthSkattad = false;
+  const arSkattad = (a: ListingAttribute) => !!a.estimated || /^(ca\.?|cirka|~|≈)\s*\d/i.test(a.value.trim());
 
   for (const a of attributes) {
     const label = `${a.key} ${a.label}`.toLowerCase();
     if (/mått|dimension|size|storlek/.test(label)) {
       const m = TRIPLE.exec(a.value);
-      if (m) combined = [Number(m[1]), Number(m[2]), Number(m[3])];
+      if (m) {
+        combined = [Number(m[1]), Number(m[2]), Number(m[3])];
+        combinedSkattad = arSkattad(a);
+      }
     }
   }
-  for (const a of attributes) {
+  // Det belagda före det uppskattade: ett "ca" ska aldrig skriva över ett mått en källa står för (listan visar redan så, se lib/matt.ts).
+  for (const a of [...attributes].sort((x, y) => Number(arSkattad(x)) - Number(arSkattad(y)))) {
     const label = `${a.key} ${a.label}`.toLowerCase();
     // Delarnas mått är inte möbelns: sitthöjd är inte höjd, SITTDJUP ÄR INTE DJUP och rygghöjd är
     // inte möbelns höjd. Alla tre matchar annars sitt eget mått och skriver över det riktiga.
     if (/sitth|sitsh|sittd|sitsd|seat|arm|rygg/.test(label)) continue;
     // Först skrivet vinner. Listan börjar med det generatorn belagt mot en källa och slutar med det
     // sidskörden fyllt på med, så ett senare värde är ett SÄMRE värde — aldrig ett nyare.
-    if (/bredd|width/.test(label)) width ??= firstNumber(a.value);
-    else if (/djup|depth/.test(label)) depth ??= firstNumber(a.value);
-    else if (/höjd|hojd|height/.test(label)) height ??= firstNumber(a.value);
-    else if (/längd|langd|length/.test(label)) length ??= firstNumber(a.value);
+    const tal = firstNumber(a.value);
+    if (tal === null) continue;
+    if (/bredd|width/.test(label)) {
+      if (width === null) {
+        width = tal;
+        if (arSkattad(a)) skattad.add("width");
+      }
+    } else if (/djup|depth/.test(label)) {
+      if (depth === null) {
+        depth = tal;
+        if (arSkattad(a)) skattad.add("depth");
+      }
+    } else if (/höjd|hojd|height/.test(label)) {
+      if (height === null) {
+        height = tal;
+        if (arSkattad(a)) skattad.add("height");
+      }
+    } else if (/längd|langd|length/.test(label)) {
+      if (length === null) {
+        length = tal;
+        lengthSkattad = arSkattad(a);
+      }
+    }
   }
   if (combined) {
+    if (width === null && combinedSkattad) skattad.add("width");
+    if (depth === null && combinedSkattad) skattad.add("depth");
+    if (height === null && combinedSkattad) skattad.add("height");
     width ??= combined[0];
     depth ??= combined[1];
     height ??= combined[2];
@@ -176,10 +210,13 @@ export function parseDimensions(attributes: ListingAttribute[], archetype: Arche
   if ((archetype === "table" || archetype === "bed") && depth === null && length !== null && width !== null && length >= width) {
     depth = width;
     width = length;
+    if (skattad.delete("width")) skattad.add("depth");
+    if (lengthSkattad) skattad.add("width");
   }
 
   // Längden är bredden bara när ingen bredd står någonstans. En soffa mäts på längden, men en stol
   // med både "Bredd 40 cm" och "Längd 90 cm" är 40 cm bred — de 90 är kartongen den kom i.
+  if (width === null && length !== null && lengthSkattad) skattad.add("width");
   width ??= length;
 
   // Inget enda mått belagt: då finns ingen modell att rita. Se filens toppkommentar.
@@ -189,6 +226,8 @@ export function parseDimensions(attributes: ListingAttribute[], archetype: Arche
   if (width === null) assumed.push("width");
   if (depth === null) assumed.push("depth");
   if (height === null) assumed.push("height");
+  // Uppskattade tal är också antaganden: samma märkning som ett mått som fyllts i ur TYPICAL.
+  for (const axel of skattad) if (!assumed.includes(axel)) assumed.push(axel);
   return {
     width: width ?? typical[0],
     depth: depth ?? typical[1],

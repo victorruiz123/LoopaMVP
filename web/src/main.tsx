@@ -9,7 +9,10 @@ import { fangaKalla } from "./lib/besok";
 import { fangaInternFlagga } from "./lib/intern";
 import { fangaPartner, fangaPartnerKampanj } from "./lib/partner";
 import { LanguageProvider } from "./lib/i18n";
+import { initSerpApiPanel } from "./lib/serpApiBridge";
 import "./styles.css";
+// Redesign 2026-12 — ligger SIST så att den vinner över styles.css och sidornas egna CSS.
+import "./redesign.css";
 
 // Före render: layoutläget ska ligga på <html> när första bildrutan målas, annars ritas
 // telefonkolumnen upp en gång och byter bredd i nästa tick.
@@ -38,3 +41,6 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
     </LanguageProvider>
   </React.StrictMode>,
 );
+
+// Bara på en lokal körning: SerpApi-panelen nere till vänster, med läget redan före första uppladdningen.
+void initSerpApiPanel();

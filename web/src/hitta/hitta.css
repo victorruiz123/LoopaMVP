@@ -1,0 +1,133 @@
+/* Köpsökningen (/hitta). Följer redesignens språk: krämvit grund, bläckkonturer, hårda skuggor, solgula prislappar. */
+
+.hitta { max-width: 920px; margin: 0 auto; padding: 28px 0 24px; font-family: var(--font-body); color: var(--ink); }
+
+.hitta-hero { padding: 12px 0 8px; }
+.hitta-kicker {
+  display: inline-block; margin: 0 0 10px; padding: 4px 12px; border: var(--kontur); border-radius: 999px;
+  background: var(--sol); color: var(--sol-ink); font-family: var(--font-display); font-weight: 800; font-size: 0.85rem; letter-spacing: 0.02em;
+}
+.hitta-hero h1 { margin: 0 0 12px; font-size: clamp(1.9rem, 5vw, 3rem); line-height: 1.06; letter-spacing: -0.02em; font-weight: 800; }
+.hitta-lead { margin: 0; max-width: 62ch; font-size: 1.08rem; line-height: 1.5; color: var(--ink-soft); }
+
+/* ---- formulär ---- */
+.hitta-form {
+  margin-top: 26px; padding: 22px; background: #fff; border: var(--kontur); border-radius: var(--r-kort); box-shadow: var(--skugga-hard-stor);
+}
+.hitta-label { display: block; margin-bottom: 8px; font-family: var(--font-display); font-weight: 700; font-size: 1.05rem; }
+.hitta-text, .hitta-field input {
+  width: 100%; box-sizing: border-box; padding: 12px 14px; font: inherit; color: inherit; background: var(--bg);
+  border: 2px solid var(--ink); border-radius: 16px;
+}
+.hitta-text { resize: vertical; min-height: 110px; line-height: 1.45; }
+.hitta-text:focus-visible, .hitta-field input:focus-visible, .hitta-go:focus-visible, .hitta-add:focus-within, .hitta-open:focus-visible, .hitta-again:focus-visible {
+  outline: 3px solid var(--brand, #e4572e); outline-offset: 2px;
+}
+.hitta-text:disabled, .hitta-field input:disabled { opacity: 0.6; }
+
+.hitta-images { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 14px; }
+.hitta-thumb { position: relative; width: 96px; height: 96px; margin: 0; border: 2px solid var(--ink); border-radius: 16px; overflow: hidden; background: var(--kram-2); }
+.hitta-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.hitta-thumb button {
+  position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border: 2px solid var(--ink); border-radius: 50%;
+  background: #fff; color: var(--ink); font-size: 1.1rem; line-height: 1; cursor: pointer; padding: 0;
+}
+.hitta-add {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; width: 96px; height: 96px; padding: 6px; text-align: center;
+  border: 2px dashed var(--ink); border-radius: 16px; background: var(--persika); font-size: 0.72rem; font-weight: 600; line-height: 1.15; cursor: pointer;
+}
+.hitta-add span:first-of-type { font-family: var(--font-display); font-size: 1.6rem; line-height: 1; }
+
+.hitta-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 18px; }
+.hitta-field { display: flex; flex-direction: column; gap: 6px; font-size: 0.85rem; font-weight: 600; color: var(--ink-soft); }
+@media (max-width: 640px) { .hitta-row { grid-template-columns: 1fr; } .hitta-form { padding: 16px; } }
+
+.hitta-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 20px; }
+.hitta-go {
+  padding: 14px 40px; border: var(--kontur); border-radius: 999px; background: var(--brand, #e4572e); color: #fff;
+  font-family: var(--font-display); font-weight: 800; font-size: 1.15rem; box-shadow: var(--skugga-hard); cursor: pointer;
+  transition: transform 140ms var(--ease-pop), box-shadow 140ms var(--ease-pop);
+}
+.hitta-go:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 6px 0 var(--ink); }
+.hitta-go:active:not(:disabled) { transform: translateY(3px); box-shadow: 0 1px 0 var(--ink); }
+.hitta-go:disabled { opacity: 0.5; cursor: not-allowed; box-shadow: none; }
+
+.hitta-hint { margin: 0; font-size: 0.88rem; line-height: 1.4; color: var(--ink-soft); }
+.hitta-hint--warn { margin-top: 8px; color: #9a2d12; }
+
+/* ---- framsteg ---- */
+.hitta-results { margin-top: 28px; scroll-margin-top: 16px; }
+.hitta-steps { list-style: none; margin: 0; padding: 18px 20px; display: grid; gap: 10px; background: var(--kram-2); border: var(--kontur); border-radius: var(--r-kort); }
+.hitta-steps li { display: flex; align-items: center; gap: 12px; font-weight: 600; color: var(--ink-soft); }
+.hitta-steps li.is-active { color: var(--ink); }
+.hitta-steps li.is-done { color: var(--ink); }
+.hitta-step-mark {
+  display: inline-grid; place-items: center; width: 26px; height: 26px; border: 2px solid var(--ink); border-radius: 50%; background: #fff; font-size: 0.85rem; font-weight: 800;
+}
+.hitta-steps li.is-done .hitta-step-mark { background: var(--sol); }
+.hitta-steps li.is-active .hitta-step-mark { animation: hitta-pulse 1s ease-in-out infinite; }
+@keyframes hitta-pulse { 50% { transform: scale(1.18); } }
+
+.hitta-error { padding: 14px 18px; border: 2px solid #9a2d12; border-radius: 18px; background: #fdeee9; color: #6f1f0b; }
+.hitta-error p { margin: 0; }
+
+/* ---- resultat ---- */
+.hitta-h2 { margin: 0 0 8px; font-size: clamp(1.5rem, 3.5vw, 2rem); letter-spacing: -0.01em; }
+.hitta-summary { margin: 0 0 18px; max-width: 70ch; font-size: 1.05rem; line-height: 1.5; }
+.hitta-empty { padding: 22px; border: var(--kontur); border-radius: var(--r-kort); background: var(--persika); }
+.hitta-empty h2 { margin: 0 0 8px; }
+.hitta-empty p { margin: 0 0 8px; line-height: 1.5; }
+
+.hitta-picks { list-style: none; margin: 0; padding: 0; display: grid; gap: 18px; }
+.hitta-pick { display: grid; grid-template-columns: 200px minmax(0, 1fr); background: #fff; border: var(--kontur); border-radius: var(--r-kort); box-shadow: var(--skugga-hard); overflow: hidden; }
+.hitta-pick-img { position: relative; background: var(--kram-2); min-height: 170px; display: grid; place-items: center; font-size: 0.85rem; color: var(--ink-soft); }
+.hitta-pick-img img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.hitta-rank {
+  position: absolute; top: 10px; left: 10px; display: grid; place-items: center; width: 34px; height: 34px; border: var(--kontur); border-radius: 50%;
+  background: var(--sol); color: var(--sol-ink); font-family: var(--font-display); font-weight: 800;
+}
+.hitta-pick-body { padding: 16px 18px 18px; min-width: 0; }
+.hitta-pick-top { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 14px; }
+.hitta-pick-top h3 { margin: 0; font-size: 1.15rem; line-height: 1.25; overflow-wrap: anywhere; flex: 1 1 220px; }
+.hitta-price {
+  padding: 4px 12px; border: var(--kontur); border-radius: 10px; background: var(--sol); color: var(--sol-ink);
+  font-family: var(--font-display); font-weight: 800; white-space: nowrap; transform: rotate(-1.5deg);
+}
+.hitta-meta { margin: 6px 0 10px; font-size: 0.88rem; color: var(--ink-soft); }
+.hitta-why { margin: 0 0 8px; line-height: 1.5; }
+.hitta-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; padding: 0; }
+.hitta-tags span { padding: 3px 10px; border: 2px solid var(--ink); border-radius: 999px; font-size: 0.78rem; font-weight: 700; background: var(--kram-2); }
+.hitta-caveat, .hitta-flags { margin: 8px 0; font-size: 0.92rem; line-height: 1.45; }
+.hitta-flags { color: #9a2d12; }
+.hitta-open {
+  display: inline-block; margin-top: 10px; padding: 9px 18px; border: var(--kontur); border-radius: 999px; background: #fff; color: var(--ink);
+  font-family: var(--font-display); font-weight: 700; text-decoration: none; box-shadow: 0 3px 0 var(--ink);
+  transition: transform 140ms var(--ease-pop), box-shadow 140ms var(--ease-pop), background 140ms;
+}
+.hitta-open:hover { background: var(--sol); transform: translateY(-1px); }
+@media (max-width: 640px) {
+  .hitta-pick { grid-template-columns: 1fr; }
+  .hitta-pick-img { min-height: 200px; }
+}
+
+.hitta-degraded { margin: 18px 0 0; padding: 12px 16px 12px 34px; border: 2px solid var(--ink); border-radius: 16px; background: var(--persika); font-size: 0.9rem; line-height: 1.45; }
+
+.hitta-sources { margin-top: 18px; font-size: 0.92rem; }
+.hitta-sources summary { cursor: pointer; font-weight: 700; padding: 6px 0; }
+.hitta-sources ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
+.hitta-sources li { display: flex; flex-wrap: wrap; gap: 4px 10px; font-weight: 600; }
+.hitta-sources li span { font-weight: 400; color: var(--ink-soft); }
+.hitta-sources li.is-off { color: var(--ink-soft); }
+
+.hitta-again {
+  margin-top: 18px; padding: 10px 24px; border: var(--kontur); border-radius: 999px; background: #fff; color: var(--ink);
+  font-family: var(--font-display); font-weight: 700; cursor: pointer; box-shadow: 0 3px 0 var(--ink);
+}
+
+.hitta-fine { margin: 32px 0 0; max-width: 70ch; font-size: 0.82rem; line-height: 1.5; color: var(--ink-soft); }
+
+@media (prefers-reduced-motion: reduce) {
+  .hitta-steps li.is-active .hitta-step-mark { animation: none; }
+  .hitta-go, .hitta-open { transition: none; }
+  .hitta-go:hover:not(:disabled), .hitta-open:hover { transform: none; }
+}

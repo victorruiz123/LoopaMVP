@@ -308,7 +308,7 @@ function DimensionLine({ line, view, center }: { line: DimLine; view: View; cent
       <line x1={a[0] - px * 5} y1={a[1] - py * 5} x2={a[0] + px * 5} y2={a[1] + py * 5} />
       <line x1={b[0] - px * 5} y1={b[1] - py * 5} x2={b[0] + px * 5} y2={b[1] + py * 5} />
       <text x={mid[0] + px * away * 15} y={mid[1] + py * away * 15}>
-        {line.assumed ? `≈ ${line.label}` : line.label}
+        {line.assumed ? `ca ${line.label}` : line.label}
       </text>
     </g>
   );

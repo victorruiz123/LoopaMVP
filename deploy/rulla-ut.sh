@@ -177,9 +177,28 @@ case "$KAMPANJ" in
   "302 $MARKNAD/") echo "✓ $MARKNAD/k/KOD når servern" ;;
   *)
     echo "⚠ $MARKNAD/k/KOD når inte servern (svarade: $KAMPANJ)."
-    echo "  Cloudflare-rutten för kampanjlänkarna saknas. Rulla ut routern från en dator med wrangler:"
-    echo "    cd deploy/cloudflare && npx wrangler deploy"
+    echo "  Cloudflare-rutten för kampanjlänkarna saknas. Lägg den i Cloudflare (loopa-router → Domains & Routes)"
+    echo "  eller kör på en dator med wrangler — men FÖRST: cd deploy/cloudflare && node kolla-rutter.mjs --live"
+    echo "  (en deploy från en kopia som släpar efter live skriver över live-koden och tar bort rutter)."
     ;;
 esac
+
+# ALLA appens API-rutter, inte bara /k/. 2026-11-19 saknades /api/serpapi/* live: loopa.nu/api/serpapi/status
+# svarade marknadssajtens HTML, webben läste det som "SerpApi av" och uppladdningen föll tyst tillbaka på
+# den gamla identifieringen. Servern var rätt rullad och nyckeln satt — och inget syntes i serverloggen,
+# för förfrågan nådde aldrig hit. Kontrollen begär varje /api/-rutt i wrangler.toml utifrån och slår larm
+# om någon får text/html. Bara en varning: själva utrullningen av SERVERN är då rätt.
+if command -v node >/dev/null 2>&1 && [ -f deploy/cloudflare/kolla-rutter.mjs ]; then
+  # Utskriften fångas först: med `set -o pipefail` skulle skriptets egen exit 1 annars göra att en
+  # pipeline med träff i grep räknades som "inga brister" — ett falskt grönt på precis det som ska fångas.
+  ROUTER=$(MARKNAD="$MARKNAD" node deploy/cloudflare/kolla-rutter.mjs || true)
+  if echo "$ROUTER" | grep -E '^(✗|\?|⚠)'; then
+    echo "⚠ Cloudflare-routern har brister (se ovan). Läs deploy/cloudflare/wrangler.toml, överst."
+  else
+    echo "✓ Alla API-rutter når servern via $MARKNAD"
+  fi
+else
+  echo "⚠ Hoppar över routerkontrollen (node eller deploy/cloudflare/kolla-rutter.mjs saknas)."
+fi
 
 printf '\n\033[32m✓ Utrullat: %s\033[0m\n' "$(git rev-parse --short HEAD)"
