@@ -12,7 +12,7 @@
  */
 import type { Page } from "playwright";
 import { FacebookInterrupt } from "./checkpoint.js";
-import { AKTIV, idForKort, lasSaljsidan, tolkaSaljkort } from "./avstamning.js";
+import { AKTIV, idForKort, lasGruppinlagg, lasSaljsidan, tolkaSaljkort } from "./avstamning.js";
 import { fillField } from "./forms.js";
 import { facebookListingFor, medHemleverans, RUBRIK_TILLAGG } from "./mapping.js";
 import { ANNONS_BORTA, redigeraTextinlagg, syns, UPPDATERA } from "./redigera.js";
@@ -92,37 +92,54 @@ async function korten(page: Page) {
   }
 }
 
+/**
+ * Textinläggen letas upp på varje grupps "Ditt innehåll": de flesta poster saknar inläggets adress. Texten som
+ * skrivs är den som publicerades (loggens), och bara när dess första rad är den som Facebook visar.
+ */
 async function textinlaggen(page: Page) {
   const jobb = new Map((await listJobs()).map((j) => [j.id, j]));
+  const slat = (t: string) => t.replace(/\s+/g, " ").trim();
+  const forstaRad = (t: string) => slat(t.split("\n").find((r) => / säljes – /.test(r)) ?? "");
+  const poster = (await allGroupPublications()).filter((p) => p.status === "PUBLISHED" && (p.composer ?? p.contentSnapshot?.kind ?? "post") === "post");
   let n = 0;
-  for (const p of await allGroupPublications()) {
-    if (p.status !== "PUBLISHED" || (p.composer ?? p.contentSnapshot?.kind ?? "post") !== "post") continue;
-    const job = jobb.get(p.jobId);
-    if (!job || !(await annonsenLever(job))) { rad("ej_aktiv", `textinlägg ${p.listingId} → ${p.groupId}`); continue; }
-    const redo = await facebookListingFor(job);
-    const vad = `textinlägg ${p.listingId} → ${p.groupId}`;
-    if (!redo.ok || !redo.listing.deliveryFeeSek) { rad("hoppad", `${vad}: ingen hemleverans`); continue; }
-    const text = p.contentSnapshot?.text;
-    if (!text || !p.facebookPostUrl) { rad("hoppad", `${vad}: ${text ? "adressen" : "texten"} saknas i loggen`); continue; }
-    if (n >= max) continue;
-    const [forsta, ...resten] = text.split("\n");
-    if (!/ säljes – [\d\s]+ kr$/.test(forsta)) { rad("hoppad", `${vad}: oväntad första rad "${forsta}"`); continue; }
-    n += 1;
-    const ny = [forsta + RUBRIK_TILLAGG, ...resten].join("\n");
-    try {
-      // Redan ändrat (en tidigare, avbruten körning)? Då rörs det inte igen.
-      const visar = async () => {
-        await goto(page, p.facebookPostUrl!, vad);
-        return page.getByText((forsta + RUBRIK_TILLAGG).replace(/\s+/g, " ")).first().waitFor({ state: "attached", timeout: 8000 }).then(() => true, () => false);
-      };
-      if (await visar()) { rad("redan", vad); continue; }
-      const svar = await redigeraTextinlagg(page, p.facebookPostUrl, redo.listing.canonicalUrl, ny, skarp, vad);
-      if (!skarp) rad("provkord", svar);
-      else if (await visar()) rad("andrad", `${vad} → "${forsta}${RUBRIK_TILLAGG}"`);
-      else rad("fel", `${vad}: den nya raden syns inte efter Spara`);
-    } catch (err) {
-      if (err instanceof FacebookInterrupt) throw err;
-      rad("fel", err instanceof Error ? err.message : String(err));
+  for (const g of new Set(poster.map((p) => p.groupId))) {
+    const { inlagg, lasbar } = await lasGruppinlagg(page, g);
+    if (!lasbar) { rad("fel", `grupp ${g}: Ditt innehåll gick inte att läsa`); continue; }
+    for (const p of poster.filter((x) => x.groupId === g)) {
+      const vad = `textinlägg ${p.listingId} → ${g}`;
+      const job = jobb.get(p.jobId);
+      if (!job || !(await annonsenLever(job))) { rad("ej_aktiv", vad); continue; }
+      const redo = await facebookListingFor(job);
+      if (!redo.ok || !redo.listing.deliveryFeeSek) { rad("hoppad", `${vad}: ingen hemleverans`); continue; }
+      const text = p.contentSnapshot?.text ?? "";
+      const forsta = forstaRad(text);
+      if (!/ säljes – [\d ]+ kr$/.test(forsta)) { rad("hoppad", `${vad}: oväntad första rad i loggen "${forsta}"`); continue; }
+      const nyRad = forsta + RUBRIK_TILLAGG;
+      if (inlagg.some((i) => forstaRad(i.text) === nyRad)) { rad("redan", vad); continue; }
+      const traffar = inlagg.filter((i) => forstaRad(i.text) === forsta);
+      if (traffar.length === 0) {
+        const rubrik = forsta.split(" säljes – ")[0];
+        const annan = inlagg.map((i) => forstaRad(i.text)).find((r) => r.startsWith(`${rubrik} säljes – `));
+        rad("hoppad", `${vad}: ${annan ? `Facebook visar "${annan}", loggen "${forsta}"` : "syns inte bland gruppens publicerade inlägg"}`);
+        continue;
+      }
+      const ny = text.split("\n").map((r) => (slat(r) === forsta ? r.trimEnd() + RUBRIK_TILLAGG : r)).join("\n");
+      for (const { postId } of traffar) {
+        if (n >= max) break;
+        n += 1;
+        const url = fbUrl(`/groups/${encodeURIComponent(g)}/posts/${postId}/`);
+        try {
+          const svar = await redigeraTextinlagg(page, url, redo.listing.canonicalUrl, ny, skarp, vad);
+          if (!skarp) { rad("provkord", svar); continue; }
+          // Klicket är inte beviset: ladda om inlägget och läs raden.
+          await goto(page, url, vad);
+          const syns_ = await page.getByText(nyRad).first().waitFor({ state: "attached", timeout: 12_000 }).then(() => true, () => false);
+          rad(syns_ ? "andrad" : "fel", syns_ ? `${vad} → "${nyRad}"` : `${vad}: den nya raden syns inte efter Spara (${url})`);
+        } catch (err) {
+          if (err instanceof FacebookInterrupt) throw err;
+          rad("fel", err instanceof Error ? err.message : String(err));
+        }
+      }
     }
   }
 }

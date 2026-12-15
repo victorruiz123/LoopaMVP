@@ -157,7 +157,7 @@ export async function idForKort(page: Page, etikett: string, nr: number): Promis
 }
 
 /** Gruppens publicerade textinlägg: adressen och texten. Listan laddas medan man rullar. */
-async function lasGruppinlagg(page: Page, groupId: string): Promise<{ inlagg: Array<{ postId: string; text: string }>; lasbar: boolean }> {
+export async function lasGruppinlagg(page: Page, groupId: string): Promise<{ inlagg: Array<{ postId: string; text: string }>; lasbar: boolean }> {
   await goto(page, fbUrl(`/groups/${encodeURIComponent(groupId)}/my_posted_content`), `grupp ${groupId}: Ditt innehåll`);
   await page.waitForTimeout(4000);
   const hittade = new Map<string, string>();
