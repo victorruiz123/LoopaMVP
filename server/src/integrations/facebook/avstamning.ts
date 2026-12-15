@@ -33,7 +33,10 @@ import { facebookEnabled } from "./config.js";
 import { facebookListingFor, groupListingCopy, groupListingSnapshot, groupPostCopy, groupSnapshot, leveransenIngar, marketplaceCopy, marketplaceSnapshot, rubrikVarianter } from "./mapping.js";
 import { fbUrl, goto, withFacebookBrowser } from "./session.js";
 import { allGroupPublications, allGroups, allMarketplace, updateGroupPublication, updateMarketplace } from "./store.js";
-import { facebookRedigeringSkarp, redigeraAnnons, redigeraTextinlagg, syns, type AnnonsInnehall } from "./redigera.js";
+import { FacebookInterrupt } from "./checkpoint.js";
+import { priceShown } from "./forms.js";
+import { FB } from "./selectors.js";
+import { AnnonsBorta, annonsIdUrAdress, facebookRedigeringSkarp, prisetIFaltet, redigeraAnnons, redigeraTextinlagg, syns, type AnnonsInnehall } from "./redigera.js";
 import { listJobs } from "../../jobStore.js";
 import { loopaIdFor } from "../../loopaId.js";
 
@@ -317,6 +320,48 @@ async function korAvstamning(opts: { skarp?: boolean; logga?: boolean }): Promis
       } catch (err) {
         res.fel += 1;
         res.rader.push(err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    // 1a. Poster med känt annons-id som fortfarande bär priset utan frakt. "Dina inlägg" laddar inte alltid
+    //     alla kort (2026-12-15: 16 annonser syntes aldrig på tre varv), men id:t räcker för att rätta dem.
+    const klaraId = new Set(medId.map((m) => m.id));
+    for (const mobel of levande.values()) {
+      if (!mobel.frakt) continue;
+      const poster = [
+        ...(await allMarketplace()).filter((p) => p.listingId === mobel.loopaId).map((p) => ({ grupp: null as string | null, status: p.status, id: p.facebookListingId ?? annonsIdUrAdress(p.facebookUrl), rubrik: p.contentSnapshot?.title })),
+        ...(await allGroupPublications())
+          .filter((p) => p.listingId === mobel.loopaId && (p.composer ?? p.contentSnapshot?.kind) === "listing")
+          .map((p) => ({ grupp: p.groupId as string | null, status: p.status, id: p.facebookListingId ?? annonsIdUrAdress(p.facebookPostUrl), rubrik: p.contentSnapshot?.title })),
+      ];
+      for (const p of poster) {
+        if (p.status !== "PUBLISHED" || !p.id || leveransenIngar(p.rubrik) || klaraId.has(p.id)) continue;
+        klaraId.add(p.id);
+        const vad = `"${p.rubrik ?? mobel.mp.title}" ${p.grupp ? `i ${grupper.find((g) => g.id === p.grupp)?.name ?? p.grupp}` : "på Marketplace"}`;
+        try {
+          // Ett lägre pris än Loopas kan vara satt för hand — samma regel som för korten.
+          await goto(page, fbUrl(`/marketplace/edit/?listing_id=${encodeURIComponent(p.id)}`), `${vad}: priset`);
+          await page.getByLabel(/^(Titel|Title)$/i).or(page.locator(FB.marketplace.title)).first().waitFor({ state: "visible", timeout: 10_000 }).catch(() => undefined);
+          await page.waitForTimeout(1000);
+          const visat = prisetIFaltet(await priceShown(page, FB.marketplace.price));
+          if (visat !== null && visat < mobel.pris - mobel.frakt) {
+            res.rader.push(`${vad}: ${visat} kr är lägre än Loopas ${mobel.pris - mobel.frakt} kr utan leverans — rörs inte.`);
+            continue;
+          }
+          const rad = await redigeraAnnons(page, p.id, p.grupp ? mobel.gl : mobel.mp, p.rubrik ?? null, skarp, vad);
+          res.rattade += 1;
+          res.rader.push(`${rad} (${visat ?? "?"} → ${mobel.pris} kr)`);
+          if (skarp) await skrivIn(mobel, p.grupp, { listingId: p.id });
+        } catch (err) {
+          if (err instanceof FacebookInterrupt) throw err;
+          if (err instanceof AnnonsBorta) {
+            if (skarp) await markeraBorta(mobel.loopaId, p.grupp, "redigeringssidan säger att annonsen inte finns");
+            res.rader.push(`${err.message} — räknas inte längre som uppe.`);
+            continue;
+          }
+          res.fel += 1;
+          res.rader.push(err instanceof Error ? err.message : String(err));
+        }
       }
     }
 

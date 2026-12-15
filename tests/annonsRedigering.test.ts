@@ -547,7 +547,7 @@ test("avstämningen: hittar säljinlägg och textinlägg som saknar id, sänker 
   const text = groupSnapshot(fore).text;
   const T = mp.title;
 
-  for (const [gid, namn] of [["5550", "Grupp Femfemfem"], ["7770", "Grupp Sjusjusju"], ["8880", "Grupp Åttaåttaåtta"], ["4440", "Grupp Fyrfyrfyr"]]) {
+  for (const [gid, namn] of [["5550", "Grupp Femfemfem"], ["7770", "Grupp Sjusjusju"], ["8880", "Grupp Åttaåttaåtta"], ["4440", "Grupp Fyrfyrfyr"], ["6060", "Grupp Utan Kort"], ["6070", "Grupp Handsatt"]]) {
     await store.putGroup({ id: gid, facebookGroupId: gid, name: namn, canonicalUrl: `https://www.facebook.com/groups/${gid}/` } as never);
   }
   const attrapp = await startaFbAttrapp({
@@ -556,6 +556,8 @@ test("avstämningen: hittar säljinlägg och textinlägg som saknar id, sänker 
         "1110": { title: T, description: mp.description, price: 6500 },
         "2220": { title: T, description: mp.description, price: 6500 },
         "3330": { title: "Annan möbel", description: "x", price: 900 },
+        "6660": { title: T, description: mp.description, price: 6500 },
+        "6670": { title: T, description: mp.description, price: 4000 },
       },
       saljsida: [
         { etikett: `${T}, 6 500 kr, Aktiv, Publicerad 27/9, Publicerad på Marketplace, 0 klick på säljinlägg`, id: "1110" },
@@ -588,7 +590,15 @@ test("avstämningen: hittar säljinlägg och textinlägg som saknar id, sänker 
     assert.equal(forst.status, "fel", forst.detalj);
     assert.match(forst.detalj, /avstämningen letar upp/);
 
+    // Id:t är känt men kortet laddades aldrig på Dina inlägg: rättas ändå — utom ett handsatt lägre pris.
+    for (const [gid, fid] of [["6060", "6660"], ["6070", "6670"]]) {
+      await store.enqueueGroupPublication(id, gid, job.id, false);
+      await store.updateGroupPublication(id, gid, (p) => ({ ...p, status: "PUBLISHED", composer: "listing", facebookListingId: fid, publishedAt: "2026-08-15T10:00:00Z", contentSnapshot: groupListingSnapshot(fore) }));
+    }
     const res = await avstamning.stamAvFacebook({ skarp: true });
+    assert.equal(attrapp.lage.redigeringar.find((r) => r.var === "annons 6660")?.pris, "6550", res.rader.join("\n"));
+    assert.match((await store.getGroupPublication(id, "6060"))?.contentSnapshot?.title ?? "", /inkl\. hemleverans$/);
+    assert.equal(attrapp.lage.redigeringar.find((r) => r.var === "annons 6670"), undefined, "handsatt lägre pris rörs inte");
     assert.equal(res.fel, 0, res.rader.join("\n"));
     assert.equal(attrapp.lage.redigeringar.find((r) => r.var === "annons 1110")?.pris, "6550", "Marketplace sänkt");
     assert.equal(attrapp.lage.redigeringar.find((r) => r.var === "annons 2220")?.pris, "6550", "säljinlägget i gruppen sänkt");
