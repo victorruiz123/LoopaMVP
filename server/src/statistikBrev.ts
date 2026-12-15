@@ -185,7 +185,7 @@ export function farskaSiffror(s: KanalStatistikSvar, nu: Date, max = maxAlderMs(
 }
 
 /** Omslag och kort för brevet. Bara för jobb med publikt kort — samma regel som porten (publicCard.ts). */
-function publikaAdresser(job: ConditionJob): { bildUrl: string | null; kortUrl: string | null } {
+export function publikaAdresser(job: ConditionJob): { bildUrl: string | null; kortUrl: string | null } {
   const base = (process.env.LOOPA_PUBLIC_URL ?? "").replace(/\/+$/, "");
   if (!base) return { bildUrl: null, kortUrl: null };
   try {

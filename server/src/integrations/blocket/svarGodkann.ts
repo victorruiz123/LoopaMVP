@@ -20,6 +20,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { lasForslag, skickaForslag, sparaForslag, type SvarForslag } from "./svar.js";
+import { saljarRadFor } from "../../saljarFraga.js";
 
 export function hemlighet(): string | null {
   const h = process.env.BLOCKET_SVAR_HEMLIGHET?.trim();
@@ -107,7 +108,7 @@ button{font:inherit;font-weight:600;padding:12px 18px;border-radius:8px;border:0
 </style></head><body>${innehall}</body></html>`);
 }
 
-function forslagSida(f: SvarForslag, t: string): string {
+function forslagSida(f: SvarForslag, t: string, saljare: string | null): string {
   const k = f.kopare;
   const vem = [k.namn ?? "Köpare", k.bankId ? "BankID" : null, k.betyg ? `betyg ${k.betyg}` : null].filter(Boolean).join(" · ");
   const trad = f.trad
@@ -119,7 +120,7 @@ function forslagSida(f: SvarForslag, t: string): string {
     : "";
   return `<h1>${esc(f.rubrik)}</h1>
 <div class="sub">${esc(vem)} · ${f.fakta.annonsprisSek ?? "?"} kr i annonsen</div>
-<div class="trad">${trad}</div>${varn}
+<div class="trad">${trad}</div>${varn}${saljare ? `<div class="varn">${esc(saljare)}</div>` : ""}
 <form method="post" id="svar">
 <input type="hidden" name="t" value="${esc(t)}">
 <label class="lbl" for="text">Svaret som skickas (går att ändra):</label>
@@ -182,7 +183,7 @@ export async function hanteraSvar(kanal: SvarKanal, req: IncomingMessage, res: S
   }
 
   if (req.method === "GET") {
-    sida(res, 200, `Svar: ${f.rubrik}`, forslagSida(f, t!));
+    sida(res, 200, `Svar: ${f.rubrik}`, forslagSida(f, t!, (await saljarRadFor(f.jobId)) ?? f.saljare ?? null));
     return true;
   }
   if (req.method !== "POST") {

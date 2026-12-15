@@ -56,6 +56,7 @@ import { allGroupPublications, allMarketplace } from "./store.js";
 import { assertNoInterrupt, fbUrl, screenshot, withFacebookBrowser } from "./session.js";
 import { FacebookInterrupt } from "./checkpoint.js";
 import type { GroupPublication, MarketplacePublication } from "./types.js";
+import { fragaSaljaren, saldEnligtSaljaren } from "../../saljarFraga.js";
 
 // ─── Etiketterna i tråden (ren logik) ────────────────────────────────────────────────────────────
 
@@ -505,6 +506,7 @@ export async function korFacebookSvar(opts: { mejla?: boolean; logg?: (s: string
       const status = trad.ejTillgänglig ? "inte längre tillgänglig på Facebook" : lage && lage !== "live" && lage !== "draft" ? (lage === "reserved" ? "Reserverad" : "Såld") : null;
       const fakta = faktaFor(annons, job, status);
       const tradRader: TradRad[] = meddelanden.map((m) => ({ fran: m.fran, text: m.text, sent: m.sent }));
+      fakta.annonsStatus ??= await saldEnligtSaljaren(annons.jobId);
       const ai = await skrivForslag(fakta, tradRader);
       if (ai.typ === "tack_eller_avslut" && !ai.svar) continue;
       const varningar = kontrolleraFacebookSvar(ai.svar, fakta);
@@ -527,6 +529,7 @@ export async function korFacebookSvar(opts: { mejla?: boolean; logg?: (s: string
         status: "forslag",
         skapatAt: new Date().toISOString(),
       };
+      if (opts.mejla !== false) f.saljare = await fragaSaljaren(job, "Facebook", { typ: f.typ, annonsStatus: fakta.annonsStatus });
       await sparaForslag(f);
       ut.nya.push(f);
       logg(`förslag till ${f.kopare.namn ?? "köpare"} om "${f.rubrik}" (${f.typ}${f.behoverManniska ? ", behöver människa" : ""})`);
@@ -555,6 +558,7 @@ export function brevText(nya: SvarForslag[]): string {
         "",
         ...f.trad.slice(-6).map((r) => `  ${r.fran === "vi" ? "Vi" : "Köparen"}: ${r.text.replace(/\n+/g, " ")}`),
         "",
+        ...(f.saljare ? [f.saljare] : []),
         `FÖRSLAG (${f.typ}): ${f.svar || "(inget svar — hantera själv)"}`,
         f.behoverManniska ? `⚠ Behöver en människa. ${f.motivering}${f.varningar.length ? ` Kontroller: ${f.varningar.join("; ")}.` : ""}` : `Motivering: ${f.motivering}`,
         "",
@@ -584,6 +588,7 @@ export function brevHtml(nya: SvarForslag[]): string {
 ${trad}
 <p style="background:#f2f8f4;border-left:4px solid #0a7d3b;padding:8px 10px"><b>Förslag:</b> ${escHtml(f.svar || "(inget svar — hantera själv)")}</p>
 ${f.behoverManniska ? `<p style="color:#9a6700">⚠ ${escHtml(f.motivering)}</p>` : ""}
+${f.saljare ? `<p style="color:#555">${escHtml(f.saljare)}</p>` : ""}
 ${knappar}</div>`;
     })
     .join("");

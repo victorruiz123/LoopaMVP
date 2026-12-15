@@ -55,6 +55,7 @@ import { syncFromJobs } from "./butik/inventory.js";
 import { startButikSweeper } from "./butik/sweeper.js";
 import { startTraderaMailWatch } from "./integrations/tradera/mailwatch.js";
 import { startBlocketVakt } from "./integrations/blocket/vakt.js";
+import { hanteraSaljarSvar } from "./saljarFraga.js";
 import { startBlocketSvar } from "./integrations/blocket/svar.js";
 import { hanteraBlocketSvar } from "./integrations/blocket/svarGodkann.js";
 import { hanteraFacebookSvar, startFacebookSvar } from "./integrations/facebook/svar.js";
@@ -2328,6 +2329,8 @@ const server = http.createServer(async (req, res) => {
   try {
     // Godkännandet av ett Blocket-svarsförslag från mejlet (integrations/blocket/svarGodkann.ts).
     if (segments[0] === "blocket-svar" && (await hanteraBlocketSvar(req, res, url))) return;
+    // Säljarens svar på "finns möbeln kvar?" (saljarFraga.ts). Signaturen i länken är behörigheten.
+    if (segments[0] === "saljar-svar" && (await hanteraSaljarSvar(req, res, url))) return;
     if (segments[0] === "facebook-svar" && (await hanteraFacebookSvar(req, res, url))) return;
 
     if (segments[0] === "health") {

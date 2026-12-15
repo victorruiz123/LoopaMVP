@@ -41,6 +41,7 @@ import { adIdFromUrl } from "./pris.js";
 import { arUpptagen, markeraUpptagen } from "./vakt.js";
 import { skrivStegvis, type JsonAnrop } from "./svarStegvis.js";
 import { godkannLank } from "./svarGodkann.js";
+import { fragaSaljaren, saldEnligtSaljaren } from "../../saljarFraga.js";
 
 // ─── Blockets API, som det svarade 2026-12-01 ────────────────────────────────────────────────────
 
@@ -269,6 +270,8 @@ export interface SvarForslag {
   varningar: string[];
   fakta: Fakta;
   modell: string;
+  /** Vad säljaren svarat på "finns möbeln kvar?", när förslaget skrevs (saljarFraga.ts). */
+  saljare?: string | null;
   status: "forslag" | "skickat" | "inaktuellt" | "avbojt";
   skapatAt: string;
   skickatAt?: string | null;
@@ -428,6 +431,7 @@ export async function korBlocketSvar(
       const trad = tradUrApi(meddelanden);
       const fakta = faktaFor(k.job, k.annonsId, k.annonsStatus);
       fakta.annonsprisSek = pris ?? fakta.annonsprisSek;
+      fakta.annonsStatus ??= await saldEnligtSaljaren(k.job.id);
       const ai = await skrivForslag(fakta, trad);
       if (ai.typ === "tack_eller_avslut" && !ai.svar) continue;
       const varningar = kontrolleraSvar(ai.svar, fakta);
@@ -454,6 +458,7 @@ export async function korBlocketSvar(
         status: "forslag",
         skapatAt: new Date().toISOString(),
       };
+      if (opts.mejla !== false) f.saljare = await fragaSaljaren(k.job, "Blocket", { typ: f.typ, annonsStatus: fakta.annonsStatus });
       await sparaForslag(f);
       ut.nya.push(f);
       logg(`förslag till ${f.kopare.namn ?? "köpare"} om "${f.rubrik}" (${f.typ}${f.behoverManniska ? ", behöver människa" : ""})`);
@@ -481,6 +486,7 @@ export function brevText(nya: SvarForslag[]): string {
         "",
         ...f.trad.slice(-6).map((r) => `  ${r.fran === "vi" ? "Vi" : "Köparen"}: ${r.text.replace(/\n+/g, " ")}`),
         "",
+        ...(f.saljare ? [f.saljare] : []),
         `FÖRSLAG (${f.typ}): ${f.svar || "(inget svar — hantera själv)"}`,
         f.behoverManniska ? `⚠ Behöver en människa. ${f.motivering}${f.varningar.length ? ` Kontroller: ${f.varningar.join("; ")}.` : ""}` : `Motivering: ${f.motivering}`,
         "",
@@ -516,6 +522,7 @@ export function brevHtml(nya: SvarForslag[]): string {
 ${trad}
 <p style="background:#f2f8f4;border-left:4px solid #0a7d3b;padding:8px 10px"><b>Förslag:</b> ${escHtml(f.svar || "(inget svar — hantera själv)")}</p>
 ${f.behoverManniska ? `<p style="color:#9a6700">⚠ ${escHtml(f.motivering)}</p>` : ""}
+${f.saljare ? `<p style="color:#555">${escHtml(f.saljare)}</p>` : ""}
 ${knappar}</div>`;
     })
     .join("");
