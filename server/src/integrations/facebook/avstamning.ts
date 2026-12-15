@@ -28,7 +28,7 @@
 
 import type { Page } from "playwright";
 import { facebookEnabled } from "./config.js";
-import { facebookListingFor, groupListingCopy, groupListingSnapshot, groupPostCopy, groupSnapshot, marketplaceCopy, marketplaceSnapshot } from "./mapping.js";
+import { facebookListingFor, groupListingCopy, groupListingSnapshot, groupPostCopy, groupSnapshot, marketplaceCopy, marketplaceSnapshot, rubrikVarianter } from "./mapping.js";
 import { fbUrl, goto, withFacebookBrowser } from "./session.js";
 import { allGroupPublications, allGroups, allMarketplace, updateGroupPublication, updateMarketplace } from "./store.js";
 import { facebookRedigeringSkarp, redigeraAnnons, redigeraTextinlagg, syns, type AnnonsInnehall } from "./redigera.js";
@@ -124,7 +124,7 @@ export function bedom(rubrik: string, pris: number, agare: Map<string, Set<strin
 const KORTKNAPP = '[role="button"][aria-label*=", Publicerad "]';
 
 /** Alla kortens etiketter på "Dina inlägg", i ordning. Listan laddas medan man rullar. */
-async function lasSaljsidan(page: Page): Promise<string[]> {
+export async function lasSaljsidan(page: Page): Promise<string[]> {
   await goto(page, fbUrl("/marketplace/you/selling"), "Dina inlägg");
   // Korten kommer sekunder efter sidan. Inga kort alls efter 25 s = sidan laddade inte (eller är tom).
   await page.locator(KORTKNAPP).first().waitFor({ state: "visible", timeout: 25_000 }).catch(() => undefined);
@@ -141,7 +141,7 @@ async function lasSaljsidan(page: Page): Promise<string[]> {
 }
 
 /** Kort nummer `nr` med exakt den här etiketten → annonsens id ur menyns redigeringslänk. Stänger menyn. */
-async function idForKort(page: Page, etikett: string, nr: number): Promise<string | null> {
+export async function idForKort(page: Page, etikett: string, nr: number): Promise<string | null> {
   const knapp = page.locator(`[role="button"][aria-label="${etikett.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"]`).nth(nr);
   if ((await knapp.count()) === 0) return null;
   await knapp.scrollIntoViewIfNeeded().catch(() => undefined);
@@ -195,9 +195,11 @@ async function underlag(): Promise<{ agare: Map<string, Set<string>>; levande: M
   const agare = new Map<string, Set<string>>();
   const lagg = (rubrik: string | null | undefined, jobId: string) => {
     if (!rubrik?.trim()) return;
-    const k = normRubrik(rubrik);
-    if (!agare.has(k)) agare.set(k, new Set());
-    agare.get(k)!.add(jobId);
+    for (const variant of rubrikVarianter(rubrik)) {
+      const k = normRubrik(variant);
+      if (!agare.has(k)) agare.set(k, new Set());
+      agare.get(k)!.add(jobId);
+    }
   };
   for (const p of await allMarketplace()) lagg(p.contentSnapshot?.title, p.jobId);
   for (const g of await allGroupPublications()) {

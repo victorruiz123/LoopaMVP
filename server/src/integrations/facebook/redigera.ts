@@ -59,7 +59,7 @@ export function facebookRedigeringSkarp(): boolean {
 }
 
 const MARKA_ALLT = process.platform === "darwin" ? "Meta+A" : "Control+A";
-const UPPDATERA =
+export const UPPDATERA =
   '[role="button"][aria-label="Uppdatera"], [role="button"][aria-label="Spara"], [role="button"][aria-label="Update"], [role="button"][aria-label="Save"]';
 const SPARA_TEXT = /^(Spara|Uppdatera|Save|Update)$/i;
 

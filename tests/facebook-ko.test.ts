@@ -300,7 +300,7 @@ test("skarpt läge mot attrappen: Publicera trycks, adressen läses, och ett and
     assert.equal(mp?.facebookListingId, "777");
     assert.equal(attrapp.lage.marketplace.length, 1);
     const fält = attrapp.lage.marketplace[0].fields;
-    assert.equal(fält.title, "Sweef Cloud 3-sits soffa i grå sammet", "annonsrubriken, samma som Tradera och Blocket");
+    assert.equal(fält.title, "Sweef Cloud 3-sits soffa i grå sammet, hemleverans finns", "annonsrubriken med hemleveransen");
     assert.equal(fält.price, "6500");
     assert.equal(fält.category, "Möbler");
     assert.equal(fält.condition, "Använd – i gott skick");

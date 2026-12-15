@@ -182,6 +182,30 @@ export function capTitle(title: string, max = MARKETPLACE_TITLE_MAX): string {
   return (space >= max - 20 ? cut.slice(0, space) : cut).replace(/[\s,;:–-]+$/, "");
 }
 
+/**
+ * Rubrikens slut på Facebook. "finns" och inte "inkl.": priset här är möbelns och leveransen läggs på i
+ * kassan, till skillnad från Blocket där den är inräknad (blocket/mapping.ts RUBRIK_TILLAGG).
+ */
+export const RUBRIK_TILLAGG = ", hemleverans finns";
+
+/** Rubriken med tillägget, kapad så att det får plats. Nämner rubriken redan hemleverans lämnas den. */
+export function medHemleverans(title: string): string {
+  const clean = title.replace(/\s+/g, " ").trim();
+  if (/hemleverans/i.test(clean)) return capTitle(clean);
+  return capTitle(clean, MARKETPLACE_TITLE_MAX - RUBRIK_TILLAGG.length).replace(/[\s,;:.–-]+$/, "") + RUBRIK_TILLAGG;
+}
+
+/**
+ * Samma annons under sin gamla och sin nya rubrik. Inlägg från före tillägget (2026-12-15), och chattar
+ * om dem, bär rubriken utan det — igenkänningen på rubrik måste hitta båda.
+ */
+export function rubrikVarianter(title: string): string[] {
+  const clean = title.replace(/\s+/g, " ").trim();
+  if (!clean) return [];
+  const utan = clean.endsWith(RUBRIK_TILLAGG) ? clean.slice(0, -RUBRIK_TILLAGG.length) : clean;
+  return [...new Set([clean, utan, medHemleverans(utan)])];
+}
+
 function dimensionsLine(l: FacebookListing): string | null {
   if (!l.dimensionsCm) return null;
   const parts = [
@@ -210,13 +234,13 @@ export function marketplaceCopy(l: FacebookListing): { title: string; descriptio
     `Pris: ${formatSek(l.price)}`,
     deliveryLine(l, false),
   ].filter((r): r is string => r !== null);
-  return { title: capTitle(l.title), description: rader.join("\n").replace(/\n{3,}/g, "\n\n").trim() };
+  return { title: l.deliveryFeeSek ? medHemleverans(l.title) : capTitle(l.title), description: rader.join("\n").replace(/\n{3,}/g, "\n\n").trim() };
 }
 
 /** Grupp-inlägget. Rubrik och pris i första raden — det är den som syns i flödet. */
 export function groupPostCopy(l: FacebookListing): string {
   const rader = [
-    `${l.title} säljes – ${formatSek(l.price)}`,
+    `${l.title} säljes – ${formatSek(l.price)}${l.deliveryFeeSek && !/hemleverans/i.test(l.title) ? RUBRIK_TILLAGG : ""}`,
     "",
     l.description || null,
     l.description ? "" : null,

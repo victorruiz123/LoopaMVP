@@ -44,6 +44,7 @@ import type { Page } from "playwright";
 import { listJobs } from "../../jobStore.js";
 import type { ConditionJob } from "../../types.js";
 import { adTitle } from "../../adContent.js";
+import { rubrikVarianter } from "./mapping.js";
 import { store as butikStore } from "../../butik/store.js";
 import { sender } from "../../notify/outbox.js";
 import { kontrolleraSvar, mottagare as blocketMottagare, skrivForslag, type Fakta, type SvarForslag, type TradRad } from "../blocket/svar.js";
@@ -197,8 +198,10 @@ export function varaAnnonser(mp: MarketplacePublication[], grp: GroupPublication
   const perRubrik = new Map<string, VarAnnons>();
   const lagg = (a: VarAnnons) => {
     if (a.facebookId && !perFacebookId.has(a.facebookId)) perFacebookId.set(a.facebookId, a);
-    const r = normaliseraRubrik(a.rubrik);
-    if (r && !perRubrik.has(r)) perRubrik.set(r, a);
+    for (const variant of rubrikVarianter(a.rubrik)) {
+      const r = normaliseraRubrik(variant);
+      if (!perRubrik.has(r)) perRubrik.set(r, a);
+    }
   };
   const idUr = (url: string | null | undefined) => url?.match(/\/(?:marketplace\/item|commerce\/listing)\/(\d+)/)?.[1] ?? null;
   for (const p of mp) {
