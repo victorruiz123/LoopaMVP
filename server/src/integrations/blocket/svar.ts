@@ -41,6 +41,7 @@ import { adIdFromUrl } from "./pris.js";
 import { arUpptagen, markeraUpptagen } from "./vakt.js";
 import { skrivStegvis, type JsonAnrop } from "./svarStegvis.js";
 import { godkannLank } from "./svarGodkann.js";
+import { BANKID_KRAVS, kraverBankId } from "./meddelandeAtkomst.js";
 import { fragaSaljaren, saldEnligtSaljaren } from "../../saljarFraga.js";
 
 // ─── Blockets API, som det svarade 2026-12-01 ────────────────────────────────────────────────────
@@ -342,6 +343,7 @@ export async function kontoId(context: BrowserContext): Promise<string> {
 
 async function hamta<T>(context: BrowserContext, url: string): Promise<T> {
   const r = await context.request.get(url, { headers: { accept: "application/json" } });
+  if (r.status() === 403 && kraverBankId(403, await r.text())) throw new Error(BANKID_KRAVS);
   if (r.status() === 401 || r.status() === 403) throw new Error("Blocket-sessionen har gått ut.");
   if (!r.ok()) throw new Error(`Blocket svarade ${r.status()} på ${url.replace(/\?.*/, "")}`);
   return (await r.json()) as T;
@@ -416,7 +418,7 @@ export async function korBlocketSvar(
         if (tidigare && tidigare.senasteKopareId === sista.id) continue;
         lasta.push({ k, meddelanden, sista, pris: priser.get(k.annonsId) ?? null });
       } catch (err) {
-        if (/gått ut/.test(String(err))) throw err;
+        if (/gått ut|kräver BankID/.test(String(err))) throw err;
         ut.fel.push(`${k.konversation.conversationId}: ${err instanceof Error ? err.message : String(err)}`);
       }
     }

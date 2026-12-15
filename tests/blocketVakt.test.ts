@@ -129,3 +129,25 @@ test("ett larm som inte går iväg fäller inte vakten", async () => {
   assert.equal(halsa?.ok, false);
   assert.equal(r.skrivet.length, 1, "beskedet är skrivet innan larmet försöks");
 });
+
+test("BankID-kravet för meddelandena larmar en gång, men sessionen räknas som giltig", async () => {
+  const kor = async (fore: BlocketHalsa | null, meddelanden: "ok" | "bankid" | "okand") => {
+    const r = rigg(fore, true);
+    const halsa = await korBlocketVakt({ ...r.beroenden, kontroll: async () => ({ ok: true, url: null, fel: null, meddelanden }) });
+    return { halsa, larm: r.larm.length };
+  };
+  const forsta = await kor(besked(true), "bankid");
+  assert.equal(forsta.halsa?.ok, true, "publicering ska inte stoppas");
+  assert.equal(forsta.larm, 1);
+  assert.equal((await kor(forsta.halsa, "bankid")).larm, 0);
+  const natfel = await kor(forsta.halsa, "okand");
+  assert.equal(natfel.halsa?.meddelanden, "bankid", "ett nätfel glömmer inte kravet");
+  assert.equal((await kor({ ...besked(true), meddelanden: "ok" }, "ok")).larm, 0);
+});
+
+test("Blockets eID-svar känns igen, andra 403 gör det inte", async () => {
+  const { kraverBankId } = await import("../server/src/integrations/blocket/meddelandeAtkomst.js");
+  assert.equal(kraverBankId(403, '{"type":"/errors/eid-verification-required","status":403}'), true);
+  assert.equal(kraverBankId(403, "Forbidden"), false);
+  assert.equal(kraverBankId(401, "eid-verification-required"), false);
+});

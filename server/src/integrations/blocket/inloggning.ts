@@ -18,6 +18,10 @@
  * pekade ut, när Blocket ber om det. Därför läses kontot av från "Mitt konto" efteråt och visas,
  * så att den som loggat in ser att det blev rätt innan sessionen går vidare.
  *
+ * BANKID FÖR MEDDELANDENA. Inloggningen räcker för annonserna, men köparnas meddelanden kräver dessutom en
+ * BankID-verifiering (meddelandeAtkomst.ts). Därför öppnas det steget också, och fönstret stängs först när
+ * meddelandena går att läsa.
+ *
  * SPARA INTE FÖR TIDIGT. Schibsted roterar sessionen när BankID slutförs, så ett storageState taget
  * mitt i flödet innehåller den utloggade sessionen. Därför går loopen till Mina annonser en gång till
  * och kräver att den sidan inte skickar tillbaka till inloggningen.
@@ -26,6 +30,7 @@
 import { chromium, type Browser, type Page } from "playwright";
 import { blocketBaseUrl } from "./blocket.js";
 import { isLoggedOut } from "./browser.js";
+import { bankIdAdress, lasMeddelandeLage } from "./meddelandeAtkomst.js";
 
 export interface InloggningsVal {
   /** Hur länge inloggningen får ta. Engångskod i mejlen plus BankID tar några minuter. */
@@ -89,6 +94,22 @@ export function kontoText(konto: BlocketKonto | null): string {
   return konto.namn ?? konto.mejl!;
 }
 
+/**
+ * Kontots id, ur sidans eget anrop till meddelande-API:t. Allt utom läsning är blockerat medan sidan är
+ * öppen: den öppnar annars den senaste konversationen och markerar den som läst.
+ */
+async function lasKontoId(page: Page): Promise<string | null> {
+  const monster = "**/messages/api/**";
+  await page.route(monster, (r) => (r.request().method() === "GET" ? r.continue() : r.abort()));
+  try {
+    const anrop = page.waitForRequest((r) => /\/messages\/api\/conversations\/users\/\d+\//.test(r.url()), { timeout: 20_000 }).catch(() => null);
+    await page.goto(`${blocketBaseUrl()}/messages`, { waitUntil: "domcontentloaded" }).catch(() => null);
+    return (await anrop)?.url().match(/\/users\/(\d+)\//)?.[1] ?? null;
+  } finally {
+    await page.unroute(monster).catch(() => null);
+  }
+}
+
 export async function loggaInIWebblasare(val: InloggningsVal = {}): Promise<Inloggning | null> {
   const timeoutMs = val.timeoutMs ?? Number(process.env.BLOCKET_LOGIN_TIMEOUT_MS ?? 15 * 60 * 1000);
   const skriv = val.skriv ?? ((rad: string) => console.log(rad));
@@ -132,6 +153,9 @@ export async function loggaInIWebblasare(val: InloggningsVal = {}): Promise<Inlo
 
     const slut = Date.now() + timeoutMs;
     let varv = 0;
+    let kontoId: string | null = null;
+    let bankIdOppnad = 0;
+    let okanda = 0;
     while (Date.now() < slut) {
       await page.waitForTimeout(3000).catch(() => null);
       varv++;
@@ -156,6 +180,18 @@ export async function loggaInIWebblasare(val: InloggningsVal = {}): Promise<Inlo
         skriv("  … inte klar än, fortsätter vänta");
         continue;
       }
+
+      kontoId ??= (await lasKontoId(page)) ?? (process.env.BLOCKET_ANVANDAR_ID?.trim() || null);
+      const lage = kontoId ? await lasMeddelandeLage(context, kontoId) : "okand";
+      if (lage === "bankid") {
+        if (bankIdOppnad++ === 0) skriv("  ✓ Inloggad. Blocket kräver också BankID för meddelandena: godkänn i fönstret.");
+        else skriv("  … BankID blev inte klart, öppnar steget igen");
+        await page.goto(bankIdAdress(), { waitUntil: "domcontentloaded" }).catch(() => null);
+        continue;
+      }
+      if (lage === "okand" && ++okanda < 3) continue;
+      if (lage === "okand") skriv("  ⚠ Kunde inte avgöra om meddelandena går att läsa. Servern prövar det vid nästa kontroll.");
+      else skriv("  ✓ Meddelandena går att läsa.");
 
       const konto = await lasKonto(page);
       // Sessionen tas SIST, efter alla sidbyten, så att den innehåller de färskaste kakorna.

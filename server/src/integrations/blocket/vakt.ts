@@ -18,6 +18,7 @@
 import { adminEmails } from "../../admin.js";
 import { blocketConfigured, lasHalsa, skrivHalsa, type BlocketHalsa } from "./blocket.js";
 import { ensureSession, startBrowser } from "./browser.js";
+import { lasMeddelandeLage } from "./meddelandeAtkomst.js";
 
 /**
  * Hur många Blocket-körningar som pågår. En RÄKNARE och inte en flagga: publiceringen väntar inte på
@@ -45,7 +46,7 @@ export function andraKorningar(): number {
   return Math.max(0, upptagen - 1);
 }
 
-export type SessionsUtfall = Pick<BlocketHalsa, "ok" | "url" | "fel">;
+export type SessionsUtfall = Pick<BlocketHalsa, "ok" | "url" | "fel" | "meddelanden">;
 
 /** Kontrollen själv. Samma väg som en publicering tar först, och inget mer. */
 export async function kontrolleraSession(): Promise<SessionsUtfall> {
@@ -55,7 +56,11 @@ export async function kontrolleraSession(): Promise<SessionsUtfall> {
     await ensureSession(s.page, (_namn, _status, details) => {
       if (details && typeof details.url === "string") url = details.url;
     });
-    return { ok: true, url, fel: null };
+    // Svarsroboten läser meddelandena, och de kan kräva BankID fast sessionen gäller.
+    const { kontoId } = await import("./svar.js");
+    const konto = await kontoId(s.context).catch(() => null);
+    const meddelanden = konto ? await lasMeddelandeLage(s.context, konto) : "okand";
+    return { ok: true, url, fel: null, meddelanden };
   } catch (err) {
     return { ok: false, url: s.page.url(), fel: err instanceof Error ? err.message : String(err) };
   } finally {
@@ -94,9 +99,13 @@ export async function korBlocketVakt(beroenden: Partial<VaktBeroenden> = {}): Pr
   const fore = d.las();
   const utfall = await d.kontroll();
   const halsa: BlocketHalsa = { kontrolleradAt: d.nu().toISOString(), ...utfall };
+  // Ett "vet inte" skriver inte över det vi visste, annars larmar samma fel igen efter ett nätfel.
+  if (halsa.ok && halsa.meddelanden === "okand" && fore?.meddelanden) halsa.meddelanden = fore.meddelanden;
   d.skriv(halsa);
 
   if (!halsa.ok && (fore === null || fore.ok)) {
+    await d.larma(halsa).catch(() => undefined);
+  } else if (halsa.ok && halsa.meddelanden === "bankid" && fore?.meddelanden !== "bankid") {
     await d.larma(halsa).catch(() => undefined);
   }
   return halsa;
@@ -104,6 +113,19 @@ export async function korBlocketVakt(beroenden: Partial<VaktBeroenden> = {}): Pr
 
 async function mejlaAdmin(halsa: BlocketHalsa): Promise<void> {
   const { sendLetter } = await import("../../efterlysning/notify.js");
+  if (halsa.ok) {
+    const text = [
+      "Blocket kräver BankID för att läsa köparnas meddelanden.",
+      "",
+      "Annonserna fungerar som vanligt, men du får inga svarsförslag från Blocket förrän du förnyat. Så här:",
+      "  Lokalt, i LoopaMVP: npm run blocket:byt-session",
+      "  Logga in i fönstret som öppnas och godkänn med BankID. Resten går av sig självt.",
+      "",
+      "Köpare kan ha skrivit under tiden. Svara dem direkt på Blocket så länge.",
+    ].join("\n");
+    for (const to of adminEmails()) await sendLetter({ to, subject: "Blocket: BankID krävs för meddelandena", body: text, kind: "blocket" });
+    return;
+  }
   const body = [
     `Blocket-sessionen gäller inte längre (kontrollerad ${halsa.kontrolleradAt}).`,
     halsa.fel ? `Servern sa: ${halsa.fel}` : "",
@@ -139,7 +161,8 @@ export function startBlocketVakt(): void {
     try {
       const halsa = await korBlocketVakt();
       if (!halsa) return;
-      if (halsa.ok) console.info(`[blocket-vakt] sessionen gäller (${halsa.url ?? "okänd adress"})`);
+      if (halsa.ok && halsa.meddelanden === "bankid") console.warn("[blocket-vakt] sessionen gäller, men meddelandena kräver BankID");
+      else if (halsa.ok) console.info(`[blocket-vakt] sessionen gäller (${halsa.url ?? "okänd adress"})`);
       else console.warn(`[blocket-vakt] sessionen gäller INTE — ${halsa.fel ?? "okänt fel"}`);
     } catch (err) {
       console.warn(`[blocket-vakt] kontrollen föll: ${err instanceof Error ? err.message : String(err)}`);

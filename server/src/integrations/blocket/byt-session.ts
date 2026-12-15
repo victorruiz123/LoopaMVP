@@ -17,6 +17,7 @@
  *   --fran-fil <sökväg>  hoppa över inloggningen och skicka en session som redan finns
  *                        (den som sparades när ett tidigare försök inte nådde servern)
  *   --ja                 fråga inte om kontot är rätt (för körningar utan terminal)
+ *   --konto <mejl>      fråga inte om kontot är det här, avbryt om det är ett annat
  *   --tvinga             vänta inte på en pågående Blocket-körning på servern
  *   --utan-kontroll      pröva inte sessionen på servern efteråt
  *
@@ -48,6 +49,7 @@ const RESERV = path.resolve(import.meta.dirname, "../../../blocket-session.json"
 const argv = process.argv.slice(2);
 const franFil = argv.includes("--fran-fil") ? argv[argv.indexOf("--fran-fil") + 1] : null;
 const utanFraga = argv.includes("--ja");
+const vantatKonto = argv.includes("--konto") ? argv[argv.indexOf("--konto") + 1]?.trim().toLowerCase() : null;
 const vidare = argv.filter((a) => a === "--tvinga" || a === "--utan-kontroll");
 
 async function fraga(text: string): Promise<boolean> {
@@ -83,7 +85,11 @@ if (franFil) {
   }
   session = inloggning.session;
   console.log(`\n  ✓ Inloggad som: ${kontoText(inloggning.konto)}\n`);
-  if (!utanFraga && !(await fraga("  Är det rätt konto, och ska servern använda det från och med nu? (j/N) "))) {
+  if (vantatKonto && inloggning.konto.mejl?.toLowerCase() !== vantatKonto) {
+    console.error(`  ✗ Det är inte ${vantatKonto}. Ingenting skickades, servern har kvar sin nuvarande session.\n`);
+    process.exit(1);
+  }
+  if (!utanFraga && !vantatKonto && !(await fraga("  Är det rätt konto, och ska servern använda det från och med nu? (j/N) "))) {
     console.error("\n  Avbrutet. Ingenting skickades — servern har kvar sin nuvarande session.\n");
     process.exit(1);
   }

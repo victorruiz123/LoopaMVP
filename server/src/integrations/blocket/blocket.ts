@@ -111,6 +111,11 @@ export interface BlocketHalsa {
   ok: boolean;
   url: string | null;
   fel: string | null;
+  /**
+   * Går köparnas meddelanden att läsa? "bankid" = sessionen gäller men Blocket kräver BankID för dem
+   * (meddelandeAtkomst.ts). Påverkar inte `ok`: publicering och prissänkning fungerar ändå.
+   */
+  meddelanden?: "ok" | "bankid" | "okand";
 }
 
 const HALSOFIL = "halsa.json";
@@ -119,7 +124,7 @@ export function lasHalsa(): BlocketHalsa | null {
   try {
     const halsa = JSON.parse(readFileSync(path.join(blocketDataDir(), HALSOFIL), "utf8")) as Partial<BlocketHalsa>;
     if (typeof halsa.ok !== "boolean" || typeof halsa.kontrolleradAt !== "string") return null;
-    return { kontrolleradAt: halsa.kontrolleradAt, ok: halsa.ok, url: halsa.url ?? null, fel: halsa.fel ?? null };
+    return { kontrolleradAt: halsa.kontrolleradAt, ok: halsa.ok, url: halsa.url ?? null, fel: halsa.fel ?? null, ...(halsa.meddelanden ? { meddelanden: halsa.meddelanden } : {}) };
   } catch {
     return null;
   }
