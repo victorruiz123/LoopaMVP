@@ -519,7 +519,11 @@ test("avstämningen: bara sänkningar, bara entydiga rubriker", () => {
   assert.equal(avstamning.bedom("Soffa", 900, agare, levande).slag, "okand");
   // Frakten ingår sedan 2026-12-15: ett inlägg utan tillägget jämförs mot möbelpriset och räknas alltid om.
   const f = new Map([["a", { jobId: "a", loopaId: "LP-A", pris: 1300, taket: 1600, frakt: 600 } as never]]);
-  const ny = "Stol, inkl. hemleverans";
+  const ny = "Stol (Gratis Frakt)";
+  const forra = "Stol, inkl. hemleverans";
+  agare.set(forra.toLowerCase(), new Set(["a"]));
+  assert.equal(avstamning.bedom(forra, 1300, agare, f).slag, "ratta", "rätt pris men det förra tillägget");
+  assert.equal(avstamning.bedom(forra, 900, agare, f).slag, "lagre", "frakten ingår redan i det priset");
   agare.set(ny.toLowerCase(), new Set(["a"]));
   assert.equal(avstamning.bedom("Stol", 700, agare, f).slag, "ratta", "rätt möbelpris men frakten utanför");
   assert.equal(avstamning.bedom("Stol", 900, agare, f).slag, "ratta");
@@ -527,7 +531,7 @@ test("avstämningen: bara sänkningar, bara entydiga rubriker", () => {
   assert.equal(avstamning.bedom("Stol", 1300, agare, f).slag, "over_taket");
   assert.equal(avstamning.bedom(ny, 1300, agare, f).slag, "ratt", "höjs aldrig en gång till");
   assert.equal(avstamning.bedom(ny, 1500, agare, f).slag, "ratta");
-  assert.equal(avstamning.bedom("Stol", 1300, agare, f, true).slag, "ratt", "textinläggets tillägg står efter priset");
+  assert.equal(avstamning.bedom("Stol", 1300, agare, f, "Stol säljes – 1 300 kr (Gratis Frakt)").slag, "ratt", "textinläggets tillägg står efter priset");
 });
 
 test("avstämningen: hittar säljinlägg och textinlägg som saknar id, sänker priset, skriver in vad den hittade och märker det som är borta", async () => {
@@ -597,7 +601,7 @@ test("avstämningen: hittar säljinlägg och textinlägg som saknar id, sänker 
     }
     const res = await avstamning.stamAvFacebook({ skarp: true });
     assert.equal(attrapp.lage.redigeringar.find((r) => r.var === "annons 6660")?.pris, "6550", res.rader.join("\n"));
-    assert.match((await store.getGroupPublication(id, "6060"))?.contentSnapshot?.title ?? "", /inkl\. hemleverans$/);
+    assert.match((await store.getGroupPublication(id, "6060"))?.contentSnapshot?.title ?? "", / \(Gratis Frakt\)$/);
     assert.equal(attrapp.lage.redigeringar.find((r) => r.var === "annons 6670"), undefined, "handsatt lägre pris rörs inte");
     assert.equal(res.fel, 0, res.rader.join("\n"));
     assert.equal(attrapp.lage.redigeringar.find((r) => r.var === "annons 1110")?.pris, "6550", "Marketplace sänkt");
@@ -620,8 +624,8 @@ test("avstämningen: hittar säljinlägg och textinlägg som saknar id, sänker 
     assert.match(sen.detalj, /Marketplace: redan aktuell/);
     assert.match(sen.detalj, /Grupp 5550: redan aktuellt/);
     assert.match(sen.detalj, /Grupp 4440: redan aktuellt/);
-    assert.match(attrapp.lage.redigeringar.find((r) => r.var === "annons 1110")?.titel ?? "", /, inkl\. hemleverans$/);
-    assert.match((await store.getMarketplace(id))?.contentSnapshot?.title ?? "", /, inkl\. hemleverans$/);
+    assert.match(attrapp.lage.redigeringar.find((r) => r.var === "annons 1110")?.titel ?? "", / \(Gratis Frakt\)$/);
+    assert.match((await store.getMarketplace(id))?.contentSnapshot?.title ?? "", / \(Gratis Frakt\)$/);
     assert.match(sen.detalj, /Grupp 8880: säljinläggets annons-id saknas/);
     assert.doesNotMatch(sen.detalj, /7770/, "den borttagna räknas inte längre");
   } finally {

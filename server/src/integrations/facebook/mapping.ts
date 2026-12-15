@@ -7,7 +7,7 @@
  * och inte ur en egen tolkning av jobbet. Titeln är produktsidans titel, priset produktsidans pris,
  * skicket produktsidans skicketikett.
  *
- * PRISET ÄR MÖBELN PLUS HEMLEVERANSEN, som på Blocket, och rubriken säger "inkl. hemleverans" (beslut
+ * PRISET ÄR MÖBELN PLUS HEMLEVERANSEN, som på Blocket, och rubriken säger "(Gratis Frakt)" (beslut
  * 2026-12-15; förut stod bara möbelpriset). Det är summan köparen betalar i Loopas kassa, där möbeln och
  * leveransen står var för sig — textinlägget, som länkar dit, skriver därför ut uppdelningen.
  *
@@ -183,26 +183,34 @@ export function capTitle(title: string, max = MARKETPLACE_TITLE_MAX): string {
   return (space >= max - 20 ? cut.slice(0, space) : cut).replace(/[\s,;:–-]+$/, "");
 }
 
-/** Rubrikens slut på Facebook, samma som Blockets: leveransen är inräknad i priset. */
-export const RUBRIK_TILLAGG = ", inkl. hemleverans";
-/** Tillägget som hann gå ut på några inlägg 2026-12-15, då med frakten utanför priset. */
-const GAMMALT_TILLAGG = ", hemleverans finns";
+/**
+ * Rubrikens slut på Facebook (beslut 2026-12-15). Leveransen är inräknad i priset, och beskrivningen säger
+ * det rakt ut — köparen betalar ingenting utöver priset i annonsen.
+ */
+export const RUBRIK_TILLAGG = " (Gratis Frakt)";
+/** Tidigare tillägg som kan stå på inlägg och i chattar. Det sista gick ut med frakten UTANFÖR priset. */
+const GAMLA_TILLAGG = [", inkl. hemleverans", ", hemleverans finns"];
 
 /** Säger rubriken (eller textinläggets första rad) att leveransen ingår? Då är också priset med frakt. */
 export function leveransenIngar(text: string | null | undefined): boolean {
-  return /inkl\.? hemleverans/i.test(text ?? "");
+  return /inkl\.? hemleverans|gratis frakt/i.test(text ?? "");
+}
+
+/** Bär rubriken (eller första raden) det tillägg som gäller nu? Annars ska inlägget skrivas om. */
+export function harTillagget(text: string | null | undefined): boolean {
+  return /\(gratis frakt\)/i.test(text ?? "");
 }
 
 function utanTillagg(title: string): string {
   const clean = title.replace(/\s+/g, " ").trim();
-  for (const t of [RUBRIK_TILLAGG, GAMMALT_TILLAGG]) if (clean.endsWith(t)) return clean.slice(0, -t.length);
+  for (const t of [RUBRIK_TILLAGG, ...GAMLA_TILLAGG]) if (clean.endsWith(t)) return clean.slice(0, -t.length);
   return clean;
 }
 
 /** Rubriken med tillägget, kapad så att det får plats. Dubbleras aldrig. */
 export function medHemleverans(title: string): string {
   const bas = utanTillagg(title);
-  if (leveransenIngar(bas)) return capTitle(bas);
+  if (harTillagget(bas)) return capTitle(bas);
   return capTitle(bas, MARKETPLACE_TITLE_MAX - RUBRIK_TILLAGG.length).replace(/[\s,;:.–-]+$/, "") + RUBRIK_TILLAGG;
 }
 
@@ -214,7 +222,7 @@ export function rubrikVarianter(title: string): string[] {
   const clean = title.replace(/\s+/g, " ").trim();
   if (!clean) return [];
   const bas = utanTillagg(clean);
-  return [...new Set([clean, bas, medHemleverans(bas), bas.replace(/[\s,;:.–-]+$/, "") + GAMMALT_TILLAGG])];
+  return [...new Set([clean, bas, medHemleverans(bas), ...GAMLA_TILLAGG.map((t) => bas.replace(/[\s,;:.–-]+$/, "") + t)])];
 }
 
 function dimensionsLine(l: FacebookListing): string | null {
@@ -251,7 +259,7 @@ export function marketplaceCopy(l: FacebookListing): { title: string; descriptio
 /** Grupp-inlägget. Rubrik och pris i första raden — det är den som syns i flödet. */
 export function groupPostCopy(l: FacebookListing): string {
   const rader = [
-    `${l.title} säljes – ${formatSek(l.price)}${l.deliveryFeeSek && !leveransenIngar(l.title) ? RUBRIK_TILLAGG : ""}`,
+    `${l.title} säljes – ${formatSek(l.price)}${l.deliveryFeeSek && !harTillagget(l.title) ? RUBRIK_TILLAGG : ""}`,
     "",
     l.description || null,
     l.description ? "" : null,

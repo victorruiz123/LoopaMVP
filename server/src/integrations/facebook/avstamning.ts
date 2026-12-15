@@ -16,7 +16,7 @@
  *                                      "<rubrik> säljes – 1 190 kr" (mapping.ts groupPostCopy).
  *
  * REGLERNA — en avstämning som rättar fel annons är värre än ingen:
- *  0. FRAKTEN INGÅR sedan 2026-12-15. Ett inlägg utan "inkl. hemleverans" bär bara möbelpriset och
+ *  0. FRAKTEN INGÅR sedan 2026-12-15. Ett inlägg vars rubrik inte säger det bär bara möbelpriset och
  *     räknas om (möbel + leverans) — den enda höjningen avstämningen gör.
  *  1. BARA SÄNKNINGAR annars. Ett kort vars pris är HÖGRE än möbelns rättas. Ett lägre pris kan vara
  *     säljarens eget, och ett högre än startpriset är inte vår stege — båda lämnas och rapporteras.
@@ -30,7 +30,7 @@
 
 import type { Page } from "playwright";
 import { facebookEnabled } from "./config.js";
-import { facebookListingFor, groupListingCopy, groupListingSnapshot, groupPostCopy, groupSnapshot, leveransenIngar, marketplaceCopy, marketplaceSnapshot, rubrikVarianter } from "./mapping.js";
+import { facebookListingFor, groupListingCopy, groupListingSnapshot, groupPostCopy, groupSnapshot, harTillagget, leveransenIngar, marketplaceCopy, marketplaceSnapshot, rubrikVarianter } from "./mapping.js";
 import { fbUrl, goto, withFacebookBrowser } from "./session.js";
 import { allGroupPublications, allGroups, allMarketplace, updateGroupPublication, updateMarketplace } from "./store.js";
 import { FacebookInterrupt } from "./checkpoint.js";
@@ -115,18 +115,18 @@ export type Utslag =
  * Vad ska göras med ett kort (eller textinlägg) med den här rubriken och det här priset?
  * `agare`: rubrik → de jobb som någon gång haft den. `levande`: jobb som ligger ute → möbeln.
  *
- * `ingar`: säger inlägget "inkl. hemleverans"? Inlägg från före 2026-12-15 gör inte det, och deras pris är
- * bara möbelns. De jämförs mot möbelpriset och rättas alltid — rubrik, pris och text — även när
- * möbelpriset i sig stämmer.
+ * `rad`: texten som bär tillägget — rubriken, eller textinläggets första rad. Säger den inte att leveransen
+ * ingår är priset bara möbelns, och jämförs mot möbelpriset. Saknas det tillägg som gäller nu
+ * (RUBRIK_TILLAGG) rättas inlägget alltid — rubrik, pris och text — även när priset i sig stämmer.
  */
-export function bedom(rubrik: string, pris: number, agare: Map<string, Set<string>>, levande: Map<string, Mobel>, ingar = leveransenIngar(rubrik)): Utslag {
+export function bedom(rubrik: string, pris: number, agare: Map<string, Set<string>>, levande: Map<string, Mobel>, rad = rubrik): Utslag {
   const jobb = [...(agare.get(normRubrik(rubrik)) ?? [])];
   if (jobb.length === 0) return { slag: "okand" };
   if (jobb.length > 1) return { slag: "tvetydig", jobb };
   const mobel = levande.get(jobb[0]);
   if (!mobel) return { slag: "inte_uppe", jobId: jobb[0] };
-  const utanfor = ingar ? 0 : (mobel.frakt ?? 0);
-  if (pris === mobel.pris - utanfor) return utanfor ? { slag: "ratta", mobel } : { slag: "ratt" };
+  const utanfor = leveransenIngar(rad) ? 0 : (mobel.frakt ?? 0);
+  if (pris === mobel.pris - utanfor) return mobel.frakt && !harTillagget(rad) ? { slag: "ratta", mobel } : { slag: "ratt" };
   if (pris < mobel.pris - utanfor) return { slag: "lagre", mobel };
   if (pris > mobel.taket - utanfor) return { slag: "over_taket", mobel };
   return { slag: "ratta", mobel };
@@ -323,7 +323,7 @@ async function korAvstamning(opts: { skarp?: boolean; logga?: boolean }): Promis
       }
     }
 
-    // 1a. Poster med känt annons-id som fortfarande bär priset utan frakt. "Dina inlägg" laddar inte alltid
+    // 1a. Poster med känt annons-id som saknar det rubriktillägg som gäller nu. "Dina inlägg" laddar inte alltid
     //     alla kort (2026-12-15: 16 annonser syntes aldrig på tre varv), men id:t räcker för att rätta dem.
     const klaraId = new Set(medId.map((m) => m.id));
     for (const mobel of levande.values()) {
@@ -335,7 +335,7 @@ async function korAvstamning(opts: { skarp?: boolean; logga?: boolean }): Promis
           .map((p) => ({ grupp: p.groupId as string | null, status: p.status, id: p.facebookListingId ?? annonsIdUrAdress(p.facebookPostUrl), rubrik: p.contentSnapshot?.title })),
       ];
       for (const p of poster) {
-        if (p.status !== "PUBLISHED" || !p.id || leveransenIngar(p.rubrik) || klaraId.has(p.id)) continue;
+        if (p.status !== "PUBLISHED" || !p.id || harTillagget(p.rubrik) || klaraId.has(p.id)) continue;
         klaraId.add(p.id);
         const vad = `"${p.rubrik ?? mobel.mp.title}" ${p.grupp ? `i ${grupper.find((g) => g.id === p.grupp)?.name ?? p.grupp}` : "på Marketplace"}`;
         try {
@@ -344,8 +344,9 @@ async function korAvstamning(opts: { skarp?: boolean; logga?: boolean }): Promis
           await page.getByLabel(/^(Titel|Title)$/i).or(page.locator(FB.marketplace.title)).first().waitFor({ state: "visible", timeout: 10_000 }).catch(() => undefined);
           await page.waitForTimeout(1000);
           const visat = prisetIFaltet(await priceShown(page, FB.marketplace.price));
-          if (visat !== null && visat < mobel.pris - mobel.frakt) {
-            res.rader.push(`${vad}: ${visat} kr är lägre än Loopas ${mobel.pris - mobel.frakt} kr utan leverans — rörs inte.`);
+          const minst = mobel.pris - (leveransenIngar(p.rubrik) ? 0 : mobel.frakt);
+          if (visat !== null && visat < minst) {
+            res.rader.push(`${vad}: ${visat} kr är lägre än Loopas ${minst} kr — rörs inte.`);
             continue;
           }
           const rad = await redigeraAnnons(page, p.id, p.grupp ? mobel.gl : mobel.mp, p.rubrik ?? null, skarp, vad);
@@ -404,7 +405,7 @@ async function korAvstamning(opts: { skarp?: boolean; logga?: boolean }): Promis
         const t = tolkaTextinlagg(i.text);
         if (!t) continue;
         for (const j of agare.get(normRubrik(t.rubrik)) ?? []) sedda.add(j);
-        const u = bedom(t.rubrik, t.pris, agare, levande, leveransenIngar(i.text.split("\n").find((r) => / säljes – /.test(r))));
+        const u = bedom(t.rubrik, t.pris, agare, levande, i.text.split("\n").find((r) => / säljes – /.test(r)) ?? "");
         if (u.slag !== "ratta") {
           if (u.slag === "tvetydig") res.rader.push(`Grupp ${g}: "${t.rubrik}" hör till flera möbler — rörs inte.`);
           continue;
