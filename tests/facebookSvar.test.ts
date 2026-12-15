@@ -135,7 +135,17 @@ test("trådens länkar ger annons-id:n, också när annonsen är borta", () => {
   );
 });
 
-test("fakta: Facebook-priset är möbelns, och hemleveransen sägs aldrig ingå", () => {
+test("fakta: säger annonsen inkl. hemleverans ingår den, i priset och i golvet", () => {
+  const ny = mp({ contentSnapshot: { title: "Bellus Infinity 4-sits soffa, inkl. hemleverans", price: 11650, description: "Hemleverans i Stockholm ingår i priset." } as never });
+  const v = varaAnnonser([ny], [], [jobb()]);
+  const f = faktaFor(v.perFacebookId.get("1706921704123978")!, jobb(), null);
+  assert.equal(f.annonsprisSek, 11650);
+  assert.equal(f.hemleverans, true);
+  assert.ok(f.golvSek === 570 + 600 || f.golvSek === 570 + 700, String(f.golvSek));
+  assert.equal(hittaAnnons(v, [], "Bellus Infinity 4-sits soffa")?.annons.loopaId, "LP-1", "chattar med den gamla rubriken hittas");
+});
+
+test("fakta: ett inlägg från före tillägget bär möbelns pris, och hemleveransen sägs inte ingå", () => {
   const v = varaAnnonser([mp()], [], [jobb()]);
   const f = faktaFor(v.perFacebookId.get("1706921704123978")!, jobb(), null);
   assert.equal(f.annonsprisSek, 10950);

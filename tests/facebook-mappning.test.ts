@@ -34,8 +34,7 @@ test("annonsen byggs ur produktsidans projektion: titel, möbelpris, skick, uppm
   if (!r.ok) return;
   const l = r.listing;
   assert.equal(l.loopaId, loopaIdFor(job.id));
-  assert.equal(l.price, 6500, "möbelns pris — produktsidans tal");
-  assert.notEqual(l.price, prisMedHemleverans(6500, 700), "INTE Tradera/Blockets pris med hemleverans");
+  assert.equal(l.price, prisMedHemleverans(6500, 700), "möbeln plus hemleveransen, som Blocket");
   assert.equal(l.conditionLabel, "Mycket gott skick");
   assert.equal(l.grade, "B");
   assert.equal(l.brand, "Sweef");
@@ -55,10 +54,10 @@ test("Marketplace-texten bär skick, pris, mått, uppmaningen och adressen — r
   if (!r.ok) return;
   const copy = marketplaceCopy(r.listing);
   assert.ok(copy.title.length <= 99);
-  assert.equal(copy.title, "Sweef Cloud 3-sits soffa i grå sammet, hemleverans finns");
+  assert.equal(copy.title, "Sweef Cloud 3-sits soffa i grå sammet, inkl. hemleverans");
   assert.ok(!/hemleverans/i.test(marketplaceCopy({ ...r.listing, deliveryFeeSek: null }).title), "inget löfte utan hemleverans");
   assert.match(copy.description, /Skick: Mycket gott skick/);
-  assert.match(copy.description, /Pris: 6.500 kr/);
+  assert.match(copy.description, /Pris: 7.200 kr/);
   assert.match(copy.description, /Mått: B 230 × D 98 × H 82 cm/);
   assert.ok(!/via Loopa|loopa\.nu|kassan/i.test(copy.description), "ingen Loopa-länk eller kassahänvisning");
   assert.ok(!copy.description.includes("Hämtas"));
@@ -71,7 +70,7 @@ test("grupp-inlägget öppnar med rubrik och pris, och slutar med Loopa-länken"
   const text = groupPostCopy(r.listing);
   const rader = text.split("\n");
   // Produktsidans titel (butik/normalize.ts titleOf), inte annonsgeneratorns rubrik: det är den sidan länken leder till.
-  assert.match(rader[0], /^Sweef Cloud 3-sits soffa i grå sammet säljes – 6.500 kr, hemleverans finns$/);
+  assert.match(rader[0], /^Sweef Cloud 3-sits soffa i grå sammet säljes – 7.200 kr, inkl. hemleverans$/);
   assert.match(text, /Skick: Mycket gott skick/);
   assert.match(text, /Fler bilder och köp via Loopa:\nhttps:\/\/loopa\.nu\/butik\/objekt\//);
   assert.ok(!/\n{3,}/.test(text), "inga tredubbla radbrytningar");
@@ -164,13 +163,14 @@ test("hjälparna: kapning vid ordslut, kort beskrivning vid meningsslut, adress,
 
 test("rubriktillägget: ryms alltid, dubbleras aldrig, och gammal och ny rubrik är samma annons", async () => {
   const { medHemleverans, rubrikVarianter } = await import("../server/src/integrations/facebook/mapping.js");
-  assert.equal(medHemleverans("Mio ."), "Mio, hemleverans finns");
+  assert.equal(medHemleverans("Mio ."), "Mio, inkl. hemleverans");
+  assert.equal(medHemleverans("Mio Nevada, hemleverans finns"), "Mio Nevada, inkl. hemleverans", "det gamla tillägget byts ut");
   const lång = medHemleverans("Stor hörnsoffa med divan ".repeat(8));
-  assert.ok(lång.length <= 99 && lång.endsWith(", hemleverans finns"), lång);
+  assert.ok(lång.length <= 99 && lång.endsWith(", inkl. hemleverans"), lång);
   assert.equal(medHemleverans(lång), lång);
-  assert.deepEqual(rubrikVarianter("Mio Nevada"), ["Mio Nevada", "Mio Nevada, hemleverans finns"]);
-  assert.deepEqual(rubrikVarianter("Mio Nevada, hemleverans finns"), ["Mio Nevada, hemleverans finns", "Mio Nevada"]);
+  const alla = ["Mio Nevada", "Mio Nevada, hemleverans finns", "Mio Nevada, inkl. hemleverans"];
+  for (const r of alla) assert.deepEqual([...rubrikVarianter(r)].sort(), [...alla].sort());
   const { tolkaSaljkort, tolkaTextinlagg } = await import("../server/src/integrations/facebook/avstamning.js");
-  assert.equal(tolkaSaljkort("Mio Nevada, hemleverans finns, 1 950 kr, Aktiv, Publicerad 27/9, Publicerad på Marketplace")?.rubrik, "Mio Nevada, hemleverans finns");
-  assert.deepEqual(tolkaTextinlagg("Mio Nevada säljes – 1 950 kr, hemleverans finns\n\nText"), { rubrik: "Mio Nevada", pris: 1950 });
+  assert.equal(tolkaSaljkort("Mio Nevada, inkl. hemleverans, 1 950 kr, Aktiv, Publicerad 27/9, Publicerad på Marketplace")?.rubrik, "Mio Nevada, inkl. hemleverans");
+  assert.deepEqual(tolkaTextinlagg("Mio Nevada säljes – 1 950 kr, inkl. hemleverans\n\nText"), { rubrik: "Mio Nevada", pris: 1950 });
 });

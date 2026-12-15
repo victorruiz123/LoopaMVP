@@ -211,7 +211,7 @@ test("Facebook: ny text till Marketplace och textinlägget; säljinlägget är s
     const text = attrapp.lage.redigeringar.filter((r) => r.var === INLAGG);
     assert.equal(annons.length, 1, "Marketplace-annonsen och säljinlägget är samma annons");
     assert.ok(annons[0].text.includes(NY_MENING));
-    assert.equal(annons[0].pris, "6500");
+    assert.equal(annons[0].pris, "7200");
     assert.equal(text.length, 1);
     assert.ok(text[0].text.includes(NY_MENING));
     assert.ok(text[0].text.includes("loopa.nu"), "Loopa-länken står kvar i inlägget");
@@ -239,8 +239,8 @@ test("Facebook: en prissänkning når Marketplace-priset och textinläggets för
   try {
     const utfall = await redigeraFacebook(job);
     assert.equal(utfall.status, "klar", utfall.detalj);
-    assert.equal(attrapp.lage.redigeringar.find((r) => r.var === "annons 111")?.pris, "5850");
-    assert.match(attrapp.lage.redigeringar.find((r) => r.var === INLAGG)?.text ?? "", /5\s?850/);
+    assert.equal(attrapp.lage.redigeringar.find((r) => r.var === "annons 111")?.pris, "6550");
+    assert.match(attrapp.lage.redigeringar.find((r) => r.var === INLAGG)?.text ?? "", /6\s?550/);
   } finally {
     delete process.env.FACEBOOK_REDIGERA;
     await attrapp.stang();
@@ -267,8 +267,8 @@ test("Facebook: ett säljinlägg som tagits bort slutar räknas som uppe, och de
     const borta = await store.getGroupPublication(id, "666");
     assert.equal(borta?.status, "FAILED", "posten räknas inte längre som uppe");
     assert.match(borta?.failureReason ?? "", /Borttagen på Facebook/);
-    assert.equal(attrapp.lage.redigeringar.find((r) => r.var === "annons 111")?.pris, "5850", "den levande annonsen fick priset");
-    assert.match(attrapp.lage.redigeringar.find((r) => r.var === INLAGG)?.text ?? "", /5\s?850/);
+    assert.equal(attrapp.lage.redigeringar.find((r) => r.var === "annons 111")?.pris, "6550", "den levande annonsen fick priset");
+    assert.match(attrapp.lage.redigeringar.find((r) => r.var === INLAGG)?.text ?? "", /6\s?550/);
   } finally {
     delete process.env.FACEBOOK_REDIGERA;
     await attrapp.stang();
@@ -311,12 +311,12 @@ test("Facebook: ett Uppdatera som inte tog räknas inte som sparat — nästa va
     assert.equal(utfall.status, "fel", utfall.detalj);
     assert.match(utfall.detalj, /sparades inte/);
     const id = loopaIdFor(job.id);
-    assert.equal((await store.getMarketplace(id))?.contentSnapshot?.price, 6500, "ögonblicksbilden står kvar på det gamla priset");
+    assert.equal((await store.getMarketplace(id))?.contentSnapshot?.price, 7200, "ögonblicksbilden står kvar på det gamla priset");
 
     attrapp.sparaInte(false);
     const igen = await redigeraFacebook(job);
     assert.equal(igen.status, "klar", igen.detalj);
-    assert.equal((await store.getMarketplace(id))?.contentSnapshot?.price, 5850);
+    assert.equal((await store.getMarketplace(id))?.contentSnapshot?.price, 6550);
   } finally {
     delete process.env.FACEBOOK_REDIGERA;
     await attrapp.stang();
@@ -517,6 +517,17 @@ test("avstämningen: bara sänkningar, bara entydiga rubriker", () => {
   assert.equal(avstamning.bedom("Bord", 900, agare, levande).slag, "tvetydig");
   assert.equal(avstamning.bedom("Lampa", 900, agare, levande).slag, "inte_uppe", "såld eller borttagen möbel rörs inte");
   assert.equal(avstamning.bedom("Soffa", 900, agare, levande).slag, "okand");
+  // Frakten ingår sedan 2026-12-15: ett inlägg utan tillägget jämförs mot möbelpriset och räknas alltid om.
+  const f = new Map([["a", { jobId: "a", loopaId: "LP-A", pris: 1300, taket: 1600, frakt: 600 } as never]]);
+  const ny = "Stol, inkl. hemleverans";
+  agare.set(ny.toLowerCase(), new Set(["a"]));
+  assert.equal(avstamning.bedom("Stol", 700, agare, f).slag, "ratta", "rätt möbelpris men frakten utanför");
+  assert.equal(avstamning.bedom("Stol", 900, agare, f).slag, "ratta");
+  assert.equal(avstamning.bedom("Stol", 500, agare, f).slag, "lagre");
+  assert.equal(avstamning.bedom("Stol", 1300, agare, f).slag, "over_taket");
+  assert.equal(avstamning.bedom(ny, 1300, agare, f).slag, "ratt", "höjs aldrig en gång till");
+  assert.equal(avstamning.bedom(ny, 1500, agare, f).slag, "ratta");
+  assert.equal(avstamning.bedom("Stol", 1300, agare, f, true).slag, "ratt", "textinläggets tillägg står efter priset");
 });
 
 test("avstämningen: hittar säljinlägg och textinlägg som saknar id, sänker priset, skriver in vad den hittade och märker det som är borta", async () => {
@@ -529,8 +540,9 @@ test("avstämningen: hittar säljinlägg och textinlägg som saknar id, sänker 
   const redo = await facebookListingFor(job);
   assert.ok(redo.ok, redo.ok ? "" : redo.reason);
   const l = redo.listing;
-  assert.equal(l.price, 5850);
-  const fore = { ...l, price: 6500 };
+  assert.equal(l.price, 6550);
+  // Så som inläggen såg ut före 2026-12-15: möbelpriset, utan "inkl. hemleverans".
+  const fore = { ...l, price: 6500, deliveryFeeSek: null };
   const mp = marketplaceSnapshot(fore, "Möbler");
   const text = groupSnapshot(fore).text;
   const T = mp.title;
@@ -578,9 +590,9 @@ test("avstämningen: hittar säljinlägg och textinlägg som saknar id, sänker 
 
     const res = await avstamning.stamAvFacebook({ skarp: true });
     assert.equal(res.fel, 0, res.rader.join("\n"));
-    assert.equal(attrapp.lage.redigeringar.find((r) => r.var === "annons 1110")?.pris, "5850", "Marketplace sänkt");
-    assert.equal(attrapp.lage.redigeringar.find((r) => r.var === "annons 2220")?.pris, "5850", "säljinlägget i gruppen sänkt");
-    assert.match(attrapp.lage.redigeringar.find((r) => r.var === "/groups/4440/posts/90020/")?.text ?? "", /5\s?850/, "textinlägget sänkt");
+    assert.equal(attrapp.lage.redigeringar.find((r) => r.var === "annons 1110")?.pris, "6550", "Marketplace sänkt");
+    assert.equal(attrapp.lage.redigeringar.find((r) => r.var === "annons 2220")?.pris, "6550", "säljinlägget i gruppen sänkt");
+    assert.match(attrapp.lage.redigeringar.find((r) => r.var === "/groups/4440/posts/90020/")?.text ?? "", /6\s?550/, "textinlägget sänkt");
     assert.equal(attrapp.lage.redigeringar.find((r) => r.var === "annons 3330"), undefined, "en okänd möbel rörs inte");
     assert.equal(attrapp.lage.redigeringar.find((r) => r.var === "annons 9990"), undefined, "ett sålt kort rörs inte");
 
@@ -598,6 +610,8 @@ test("avstämningen: hittar säljinlägg och textinlägg som saknar id, sänker 
     assert.match(sen.detalj, /Marketplace: redan aktuell/);
     assert.match(sen.detalj, /Grupp 5550: redan aktuellt/);
     assert.match(sen.detalj, /Grupp 4440: redan aktuellt/);
+    assert.match(attrapp.lage.redigeringar.find((r) => r.var === "annons 1110")?.titel ?? "", /, inkl\. hemleverans$/);
+    assert.match((await store.getMarketplace(id))?.contentSnapshot?.title ?? "", /, inkl\. hemleverans$/);
     assert.match(sen.detalj, /Grupp 8880: säljinläggets annons-id saknas/);
     assert.doesNotMatch(sen.detalj, /7770/, "den borttagna räknas inte längre");
   } finally {

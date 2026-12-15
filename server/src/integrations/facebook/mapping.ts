@@ -7,10 +7,9 @@
  * och inte ur en egen tolkning av jobbet. Titeln är produktsidans titel, priset produktsidans pris,
  * skicket produktsidans skicketikett.
  *
- * PRISET ÄR MÖBELNS, inte möbeln plus hemleverans. Tradera- och Blocket-annonserna bär +frakten för
- * att köpet sker DÄR, med leveransen inbakad. Facebook-läsaren köper på Loopa, där produktsidan visar
- * möbelpriset och räknar fram frakten på postnumret i kassan. Ett annat tal på Facebook än på sidan
- * det länkar till är exakt det förtroendetapp den här kanalen inte får skapa.
+ * PRISET ÄR MÖBELN PLUS HEMLEVERANSEN, som på Blocket, och rubriken säger "inkl. hemleverans" (beslut
+ * 2026-12-15; förut stod bara möbelpriset). Det är summan köparen betalar i Loopas kassa, där möbeln och
+ * leveransen står var för sig — textinlägget, som länkar dit, skriver därför ut uppdelningen.
  *
  * INGENTING HITTAS PÅ. Uppskattade mått skrivs inte ut (samma regel som Blocket-mappningen), saknas
  * skicket står det inte, och beskrivningen är generatorns egna stycke om möbeln — kapat, aldrig
@@ -22,6 +21,7 @@ import { adImages, adTitle } from "../../adContent.js";
 import { jobToProduct } from "../../butik/normalize.js";
 import { annonstext, hamta, medRattelser, tillampaPaProdukt } from "../../butik/overrides.js";
 import { fraktFor } from "../../butik/delivery.js";
+import { prisMedHemleverans } from "../../hemleverans.js";
 import { baseUrl } from "../../butik/seo.js";
 import type { Product } from "../../butik/types.js";
 import { jobDir } from "../../jobStore.js";
@@ -53,7 +53,7 @@ export interface FacebookListing {
   loopaId: string;
   jobId: string;
   title: string;
-  /** Möbelns pris, i hela kronor. Det som står på produktsidan. */
+  /** Priset i annonsen, i hela kronor: möbeln plus hemleveransen när den erbjuds. */
   price: number;
   grade: ConditionGrade | null;
   /** Loopas skicketikett, t.ex. "Gott begagnat skick". Null när besiktningen saknar betyg. */
@@ -71,9 +71,8 @@ export interface FacebookListing {
   /** Regionen på varan. Stockholm så länge — se Product.region. */
   location: string;
   /**
-   * Hemleveransens pris i Loopas kassa, som det står på produktsidan. INTE inräknat i `price`: på Loopa
-   * betalar köparen möbeln och leveransen var för sig (butik/checkout.ts), och Facebook-läsaren köper
-   * på Loopa. Tradera och Blocket bär i stället möbel + frakt i ett tal — se hemleverans.ts.
+   * Hemleveransens pris i Loopas kassa. INRÄKNAT i `price`: möbelns eget pris är `price - deliveryFeeSek`.
+   * Null när möbeln inte hemlevereras — då är `price` bara möbeln.
    */
   deliveryFeeSek: number | null;
 }
@@ -109,6 +108,9 @@ export async function facebookListingFor(rajob: ConditionJob): Promise<ListingRe
   const price = product.priceSek;
   if (!price || price <= 0) return { ok: false, reason: "Det finns inget pris att sätta i annonsen." };
 
+  // Samma avgift som kassan tar för just den här möbeln (soffor 700 kr).
+  const deliveryFeeSek = product.homeDeliveryAvailable ? fraktFor(product.categorySlug) : null;
+
   const images = (await adImages(job)).slice(0, MAX_FACEBOOK_IMAGES);
   if (images.length === 0) return { ok: false, reason: "Jobbet har inga bilder kvar på disk." };
   const dir = path.join(jobDir(job.id), "originals");
@@ -129,7 +131,7 @@ export async function facebookListingFor(rajob: ConditionJob): Promise<ListingRe
       loopaId,
       jobId: job.id,
       title,
-      price: Math.round(price),
+      price: prisMedHemleverans(price, deliveryFeeSek ?? 0),
       grade: product.condition?.grade ?? null,
       conditionLabel: product.condition?.label ?? null,
       description,
@@ -140,20 +142,19 @@ export async function facebookListingFor(rajob: ConditionJob): Promise<ListingRe
       imagePaths: images.map((image) => path.join(dir, image.path)),
       canonicalUrl: canonicalListingUrl(loopaId),
       location: product.region || "Stockholm",
-      // Samma avgift som kassan tar för just den här möbeln (soffor 700 kr).
-      deliveryFeeSek: product.homeDeliveryAvailable ? fraktFor(product.categorySlug) : null,
+      deliveryFeeSek,
     },
   };
 }
 
 /**
- * Leveransraden, som produktsidan säger den: priset är möbelns, leveransen läggs till i kassan.
- * Marketplace och säljinlägg får bara beloppet — ingen hänvisning till Loopa i den texten.
+ * Leveransraden. Priset i inlägget är möbeln plus leveransen. Textinlägget länkar till Loopa, där de två
+ * står var för sig — där skrivs uppdelningen ut, så att köparen känner igen summan.
  */
 function deliveryLine(l: FacebookListing, nämnLoopa = true): string | null {
   if (!l.deliveryFeeSek) return null;
-  const rad = `Hemleverans i Stockholm: ${formatSek(l.deliveryFeeSek)}`;
-  return nämnLoopa ? `${rad} (läggs till i kassan på Loopa).` : rad;
+  const rad = "Hemleverans i Stockholm ingår i priset.";
+  return nämnLoopa ? `${rad} På Loopa visas den separat: möbeln ${formatSek(l.price - l.deliveryFeeSek)} + hemleverans ${formatSek(l.deliveryFeeSek)}.` : rad;
 }
 
 /**
@@ -182,28 +183,38 @@ export function capTitle(title: string, max = MARKETPLACE_TITLE_MAX): string {
   return (space >= max - 20 ? cut.slice(0, space) : cut).replace(/[\s,;:–-]+$/, "");
 }
 
-/**
- * Rubrikens slut på Facebook. "finns" och inte "inkl.": priset här är möbelns och leveransen läggs på i
- * kassan, till skillnad från Blocket där den är inräknad (blocket/mapping.ts RUBRIK_TILLAGG).
- */
-export const RUBRIK_TILLAGG = ", hemleverans finns";
+/** Rubrikens slut på Facebook, samma som Blockets: leveransen är inräknad i priset. */
+export const RUBRIK_TILLAGG = ", inkl. hemleverans";
+/** Tillägget som hann gå ut på några inlägg 2026-12-15, då med frakten utanför priset. */
+const GAMMALT_TILLAGG = ", hemleverans finns";
 
-/** Rubriken med tillägget, kapad så att det får plats. Nämner rubriken redan hemleverans lämnas den. */
-export function medHemleverans(title: string): string {
+/** Säger rubriken (eller textinläggets första rad) att leveransen ingår? Då är också priset med frakt. */
+export function leveransenIngar(text: string | null | undefined): boolean {
+  return /inkl\.? hemleverans/i.test(text ?? "");
+}
+
+function utanTillagg(title: string): string {
   const clean = title.replace(/\s+/g, " ").trim();
-  if (/hemleverans/i.test(clean)) return capTitle(clean);
-  return capTitle(clean, MARKETPLACE_TITLE_MAX - RUBRIK_TILLAGG.length).replace(/[\s,;:.–-]+$/, "") + RUBRIK_TILLAGG;
+  for (const t of [RUBRIK_TILLAGG, GAMMALT_TILLAGG]) if (clean.endsWith(t)) return clean.slice(0, -t.length);
+  return clean;
+}
+
+/** Rubriken med tillägget, kapad så att det får plats. Dubbleras aldrig. */
+export function medHemleverans(title: string): string {
+  const bas = utanTillagg(title);
+  if (leveransenIngar(bas)) return capTitle(bas);
+  return capTitle(bas, MARKETPLACE_TITLE_MAX - RUBRIK_TILLAGG.length).replace(/[\s,;:.–-]+$/, "") + RUBRIK_TILLAGG;
 }
 
 /**
- * Samma annons under sin gamla och sin nya rubrik. Inlägg från före tillägget (2026-12-15), och chattar
- * om dem, bär rubriken utan det — igenkänningen på rubrik måste hitta båda.
+ * Samma annons under sina gamla och sin nya rubrik. Inlägg från före tillägget, och chattar om dem, bär
+ * rubriken utan det — igenkänningen på rubrik måste hitta alla.
  */
 export function rubrikVarianter(title: string): string[] {
   const clean = title.replace(/\s+/g, " ").trim();
   if (!clean) return [];
-  const utan = clean.endsWith(RUBRIK_TILLAGG) ? clean.slice(0, -RUBRIK_TILLAGG.length) : clean;
-  return [...new Set([clean, utan, medHemleverans(utan)])];
+  const bas = utanTillagg(clean);
+  return [...new Set([clean, bas, medHemleverans(bas), bas.replace(/[\s,;:.–-]+$/, "") + GAMMALT_TILLAGG])];
 }
 
 function dimensionsLine(l: FacebookListing): string | null {
@@ -221,7 +232,7 @@ function dimensionsLine(l: FacebookListing): string | null {
  *
  *   {{rubrik}}          (Marketplace har ett eget rubrikfält; texten börjar med stycket)
  *   {{kort beskrivning}}
- *   Skick: …  Mått: …  Pris: …  Hemleverans i Stockholm: …
+ *   Skick: …  Mått: …  Pris: …  Hemleverans i Stockholm ingår i priset.
  *
  * Ingen Loopa-länk och ingen hänvisning till Loopas kassa i beskrivningen (beslut 2026-12-10).
  */
@@ -240,7 +251,7 @@ export function marketplaceCopy(l: FacebookListing): { title: string; descriptio
 /** Grupp-inlägget. Rubrik och pris i första raden — det är den som syns i flödet. */
 export function groupPostCopy(l: FacebookListing): string {
   const rader = [
-    `${l.title} säljes – ${formatSek(l.price)}${l.deliveryFeeSek && !/hemleverans/i.test(l.title) ? RUBRIK_TILLAGG : ""}`,
+    `${l.title} säljes – ${formatSek(l.price)}${l.deliveryFeeSek && !leveransenIngar(l.title) ? RUBRIK_TILLAGG : ""}`,
     "",
     l.description || null,
     l.description ? "" : null,

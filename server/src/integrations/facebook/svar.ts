@@ -44,7 +44,9 @@ import type { Page } from "playwright";
 import { listJobs } from "../../jobStore.js";
 import type { ConditionJob } from "../../types.js";
 import { adTitle } from "../../adContent.js";
-import { rubrikVarianter } from "./mapping.js";
+import { leveransenIngar, medHemleverans, rubrikVarianter } from "./mapping.js";
+import { jobToProduct } from "../../butik/normalize.js";
+import { fraktFor } from "../../butik/delivery.js";
 import { store as butikStore } from "../../butik/store.js";
 import { sender } from "../../notify/outbox.js";
 import { kontrolleraSvar, mottagare as blocketMottagare, skrivForslag, type Fakta, type SvarForslag, type TradRad } from "../blocket/svar.js";
@@ -191,6 +193,15 @@ export interface VaraAnnonser {
   perRubrik: Map<string, VarAnnons>;
 }
 
+/** Hemleveransen för jobbets möbel — samma avgift som Facebook-priset bär (mapping.ts). */
+function fraktForJobb(job: ConditionJob): number {
+  try {
+    return fraktFor(jobToProduct(job, "live")?.categorySlug);
+  } catch {
+    return fraktFor(null);
+  }
+}
+
 /** Ur publiceringsloggen och jobben. Rubrikerna från loggen går först — de är vad Facebook visar. */
 export function varaAnnonser(mp: MarketplacePublication[], grp: GroupPublication[], jobb: ConditionJob[]): VaraAnnonser {
   const levande = new Map(jobb.filter((j) => !j.removedAt).map((j) => [j.id, j]));
@@ -218,8 +229,14 @@ export function varaAnnonser(mp: MarketplacePublication[], grp: GroupPublication
   }
   // Annonser upplagda för hand: jobbets egen rubrik, eller Blocket-rubriken som ofta kopieras.
   for (const j of levande.values()) {
-    for (const rubrik of new Set([adTitle(j), j.blocket?.innehall?.rubrik ?? ""])) {
-      if (rubrik) lagg({ jobId: j.id, loopaId: null, facebookId: null, rubrik, beskrivning: j.adText ?? "", prisSek: j.priceLadder?.currentPrice ?? null });
+    const egen = adTitle(j);
+    const mobel = j.priceLadder?.currentPrice ?? null;
+    for (const rubrik of new Set([egen, egen && medHemleverans(egen), j.blocket?.innehall?.rubrik ?? ""])) {
+      const r = normaliseraRubrik(rubrik);
+      if (!r || perRubrik.has(r)) continue;
+      // Säger rubriken att leveransen ingår står priset med frakt.
+      const prisSek = mobel !== null && leveransenIngar(rubrik) ? mobel + fraktForJobb(j) : mobel;
+      perRubrik.set(r, { jobId: j.id, loopaId: null, facebookId: null, rubrik, beskrivning: j.adText ?? "", prisSek });
     }
   }
   return { perFacebookId, perRubrik };
@@ -264,16 +281,16 @@ export function maxDagar(): number {
 }
 
 export function faktaFor(annons: VarAnnons, job: ConditionJob | undefined, status: string | null): Fakta {
+  const ingar = leveransenIngar(annons.rubrik);
   const golv = job?.priceLadder?.floorPrice ?? null;
   return {
     rubrik: annons.rubrik || (job ? adTitle(job) : ""),
     beskrivning: annons.beskrivning || job?.adText || "",
     annonsprisSek: annons.prisSek ?? job?.priceLadder?.currentPrice ?? null,
-    golvSek: golv,
-    // På Facebook är priset möbelns och hemleveransen en egen rad i beskrivningen (läggs till i kassan).
-    // Falskt här, så att "finns kvar"-mallen inte säger att leveransen ingår; frågor om leverans besvaras
-    // ur beskrivningens rad.
-    hemleverans: false,
+    golvSek: golv !== null && ingar && job ? golv + fraktForJobb(job) : golv,
+    // Sant bara när annonsen själv säger "inkl. hemleverans". Ett inlägg från före 2026-12-15 bär
+    // möbelpriset, med leveransen som en egen rad, och då får svaret inte säga att den ingår.
+    hemleverans: ingar,
     annonsStatus: status,
   };
 }

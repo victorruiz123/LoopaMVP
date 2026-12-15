@@ -695,12 +695,12 @@ export function startFacebookWorkers(): void {
   setTimeout(() => void discover(), 8 * 60_000).unref();
   setInterval(() => void discover(), limits.discoveryIntervalMinutes * 60_000).unref();
 
-  // Avstämningen mot "Dina inlägg" (avstamning.ts): en gång om dygnet, första gången efter en timme.
+  // Avstämningen mot "Dina inlägg" (avstamning.ts): en gång om dygnet, första gången tio minuter efter start.
   // FACEBOOK_AVSTAMNING_TIMMAR=0 stänger av den.
   const timmar = Number(process.env.FACEBOOK_AVSTAMNING_TIMMAR ?? 24);
   if (timmar > 0) {
     const avstam = safe("avstämning", async () => (await import("./avstamning.js")).stamAvFacebook());
-    setTimeout(() => void avstam(), 60 * 60_000).unref();
+    setTimeout(() => void avstam(), 10 * 60_000).unref();
     setInterval(() => void avstam(), timmar * 3600_000).unref();
   }
 }

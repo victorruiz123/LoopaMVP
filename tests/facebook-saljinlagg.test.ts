@@ -73,13 +73,13 @@ test("säljinläggets text är Marketplace-texten: egen rubrik, eget pris, Loopa
   assert.ok(r.ok);
   if (!r.ok) return;
   const copy = groupListingCopy(r.listing);
-  assert.equal(copy.title, "Sweef Cloud 3-sits soffa i grå sammet, hemleverans finns");
-  assert.match(copy.description, /Pris: 6\s500 kr/, "Intl skriver tusentalsavgränsaren som hårt mellanslag");
+  assert.equal(copy.title, "Sweef Cloud 3-sits soffa i grå sammet, inkl. hemleverans");
+  assert.match(copy.description, /Pris: 7\s200 kr/, "Intl skriver tusentalsavgränsaren som hårt mellanslag");
   assert.ok(!copy.description.includes(r.listing.canonicalUrl), "ingen Loopa-adress i säljinlägget");
   const snap = groupListingSnapshot(r.listing);
   assert.equal(snap.kind, "listing");
-  assert.equal(snap.title, "Sweef Cloud 3-sits soffa i grå sammet, hemleverans finns");
-  assert.equal(snap.price, 6500);
+  assert.equal(snap.title, "Sweef Cloud 3-sits soffa i grå sammet, inkl. hemleverans");
+  assert.equal(snap.price, 7200);
 });
 
 test("torrkörningen fyller Sälj något-dialogen, begränsar målgruppen och stannar före Publicera", async () => {
@@ -102,12 +102,12 @@ test("torrkörningen fyller Sälj något-dialogen, begränsar målgruppen och st
     assert.equal(gp?.status, "WOULD_PUBLISH", JSON.stringify(gp?.steps.slice(-6)));
     assert.equal(gp?.composer, "listing");
     assert.equal(gp?.contentSnapshot?.kind, "listing");
-    assert.equal(gp?.contentSnapshot?.title, "Sweef Cloud 3-sits soffa i grå sammet, hemleverans finns");
+    assert.equal(gp?.contentSnapshot?.title, "Sweef Cloud 3-sits soffa i grå sammet, inkl. hemleverans");
     assert.equal(attrapp.lage.listings.length, 0, "inget säljinlägg publicerades");
     const namn = gp?.steps.map((s) => s.name) ?? [];
     assert.ok(namn.some((n) => /Vara till salu valt/.test(n)), namn.join(" | "));
     assert.ok(namn.some((n) => /2 bilder uppladdade/.test(n)));
-    assert.ok(namn.some((n) => /Pris: 6500 kr \(fältet visar 6\s500 kr\)/.test(n)), `valutan lästes tillbaka: ${namn.filter((n) => /Pris/.test(n)).join(" | ")}`);
+    assert.ok(namn.some((n) => /Pris: 7200 kr \(fältet visar 7\s200 kr\)/.test(n)), `valutan lästes tillbaka: ${namn.filter((n) => /Pris/.test(n)).join(" | ")}`);
     assert.ok(namn.some((n) => /Skick: Använd – i gott skick/.test(n)));
     assert.ok(namn.some((n) => /Dela på fler platser/.test(n)));
     assert.ok(namn.some((n) => /Marketplace var påslaget i säljinlägget och stängdes av/.test(n)), "Marketplace stängdes av");
@@ -142,8 +142,8 @@ test("skarpt läge: Publicera trycks en gång, bara målgruppen får säljinläg
     assert.equal(attrapp.lage.listings.length, 1);
     const [l] = attrapp.lage.listings;
     assert.equal(l.groupId, "444");
-    assert.equal(l.fields.title, "Sweef Cloud 3-sits soffa i grå sammet, hemleverans finns", "annonsrubriken med hemleveransen");
-    assert.equal(l.fields.price, "6500");
+    assert.equal(l.fields.title, "Sweef Cloud 3-sits soffa i grå sammet, inkl. hemleverans", "annonsrubriken med hemleveransen");
+    assert.equal(l.fields.price, "7200");
     assert.equal(l.fields.condition, "Använd – i gott skick");
     assert.ok(!/loopa\.nu/.test(l.fields.description), "ingen Loopa-länk i säljinlägget");
     assert.equal(l.fields.location, "Stockholm");

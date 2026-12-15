@@ -16,7 +16,9 @@
  *                                      "<rubrik> säljes – 1 190 kr" (mapping.ts groupPostCopy).
  *
  * REGLERNA — en avstämning som rättar fel annons är värre än ingen:
- *  1. BARA SÄNKNINGAR. Ett kort vars pris är HÖGRE än möbelns rättas. Ett lägre pris kan vara
+ *  0. FRAKTEN INGÅR sedan 2026-12-15. Ett inlägg utan "inkl. hemleverans" bär bara möbelpriset och
+ *     räknas om (möbel + leverans) — den enda höjningen avstämningen gör.
+ *  1. BARA SÄNKNINGAR annars. Ett kort vars pris är HÖGRE än möbelns rättas. Ett lägre pris kan vara
  *     säljarens eget, och ett högre än startpriset är inte vår stege — båda lämnas och rapporteras.
  *  2. ENTYDIG RUBRIK. Rubriken ska höra till exakt en möbel bland ALLA jobb (även sålda och
  *     borttagna). Två möbler med samma rubrik → ingenting rörs.
@@ -28,7 +30,7 @@
 
 import type { Page } from "playwright";
 import { facebookEnabled } from "./config.js";
-import { facebookListingFor, groupListingCopy, groupListingSnapshot, groupPostCopy, groupSnapshot, marketplaceCopy, marketplaceSnapshot, rubrikVarianter } from "./mapping.js";
+import { facebookListingFor, groupListingCopy, groupListingSnapshot, groupPostCopy, groupSnapshot, leveransenIngar, marketplaceCopy, marketplaceSnapshot, rubrikVarianter } from "./mapping.js";
 import { fbUrl, goto, withFacebookBrowser } from "./session.js";
 import { allGroupPublications, allGroups, allMarketplace, updateGroupPublication, updateMarketplace } from "./store.js";
 import { facebookRedigeringSkarp, redigeraAnnons, redigeraTextinlagg, syns, type AnnonsInnehall } from "./redigera.js";
@@ -85,9 +87,12 @@ export function normRubrik(s: string): string {
 export interface Mobel {
   jobId: string;
   loopaId: string;
+  /** Priset som ska stå på Facebook, hemleveransen inräknad. */
   pris: number;
-  /** Det högsta pris möbeln haft — ett kort över det är inte vår stege. */
+  /** Det högsta pris möbeln haft (samma räkning) — ett kort över det är inte vår stege. */
   taket: number;
+  /** Hemleveransen som ingår i `pris` och `taket`. Osatt/0 när möbeln inte hemlevereras. */
+  frakt?: number;
   mp: AnnonsInnehall;
   gl: AnnonsInnehall;
   text: string;
@@ -106,16 +111,21 @@ export type Utslag =
 /**
  * Vad ska göras med ett kort (eller textinlägg) med den här rubriken och det här priset?
  * `agare`: rubrik → de jobb som någon gång haft den. `levande`: jobb som ligger ute → möbeln.
+ *
+ * `ingar`: säger inlägget "inkl. hemleverans"? Inlägg från före 2026-12-15 gör inte det, och deras pris är
+ * bara möbelns. De jämförs mot möbelpriset och rättas alltid — rubrik, pris och text — även när
+ * möbelpriset i sig stämmer.
  */
-export function bedom(rubrik: string, pris: number, agare: Map<string, Set<string>>, levande: Map<string, Mobel>): Utslag {
+export function bedom(rubrik: string, pris: number, agare: Map<string, Set<string>>, levande: Map<string, Mobel>, ingar = leveransenIngar(rubrik)): Utslag {
   const jobb = [...(agare.get(normRubrik(rubrik)) ?? [])];
   if (jobb.length === 0) return { slag: "okand" };
   if (jobb.length > 1) return { slag: "tvetydig", jobb };
   const mobel = levande.get(jobb[0]);
   if (!mobel) return { slag: "inte_uppe", jobId: jobb[0] };
-  if (pris === mobel.pris) return { slag: "ratt" };
-  if (pris < mobel.pris) return { slag: "lagre", mobel };
-  if (pris > mobel.taket) return { slag: "over_taket", mobel };
+  const utanfor = ingar ? 0 : (mobel.frakt ?? 0);
+  if (pris === mobel.pris - utanfor) return utanfor ? { slag: "ratta", mobel } : { slag: "ratt" };
+  if (pris < mobel.pris - utanfor) return { slag: "lagre", mobel };
+  if (pris > mobel.taket - utanfor) return { slag: "over_taket", mobel };
   return { slag: "ratta", mobel };
 }
 
@@ -224,12 +234,14 @@ async function underlag(): Promise<{ agare: Map<string, Set<string>>; levande: M
     lagg(gl.title, job.id);
     if (!(await annonsenLever(job))) continue;
     const stege = job.priceLadder;
-    const taket = Math.max(l.price, stege?.startPrice ?? 0, ...(stege?.drops ?? []).map((d) => d.from));
+    const frakt = l.deliveryFeeSek ?? 0;
+    const taket = Math.max(l.price - frakt, stege?.startPrice ?? 0, ...(stege?.drops ?? []).map((d) => d.from)) + frakt;
     levande.set(job.id, {
       jobId: job.id,
       loopaId: loopaIdFor(job.id),
       pris: l.price,
       taket,
+      frakt,
       mp: { title: mp.title, price: l.price, description: mp.description },
       gl: { title: gl.title, price: l.price, description: gl.description },
       text: groupPostCopy(l),
@@ -347,7 +359,7 @@ async function korAvstamning(opts: { skarp?: boolean; logga?: boolean }): Promis
         const t = tolkaTextinlagg(i.text);
         if (!t) continue;
         for (const j of agare.get(normRubrik(t.rubrik)) ?? []) sedda.add(j);
-        const u = bedom(t.rubrik, t.pris, agare, levande);
+        const u = bedom(t.rubrik, t.pris, agare, levande, leveransenIngar(i.text.split("\n").find((r) => / säljes – /.test(r))));
         if (u.slag !== "ratta") {
           if (u.slag === "tvetydig") res.rader.push(`Grupp ${g}: "${t.rubrik}" hör till flera möbler — rörs inte.`);
           continue;
@@ -374,8 +386,17 @@ async function korAvstamning(opts: { skarp?: boolean; logga?: boolean }): Promis
   });
 
   console.info(`[fb-avstamning] ${res.rattade} rättade, ${res.fel} fel${res.rader.length ? " — " + res.rader.join(" | ").slice(0, 600) : ""}`);
+  // "Dina inlägg" laddar olika många kort från gång till gång (35–65 uppmätt 2026-12-15). Rättades något
+  // kan fler finnas kvar: kör igen snart, men högst några gånger så att ett inlägg som aldrig tar inte snurrar.
+  if (skarp && res.rattade > 0 && uppfoljningar < MAX_UPPFOLJNINGAR) {
+    uppfoljningar += 1;
+    begarAvstamning(10 * 60_000);
+  } else if (res.rattade === 0) uppfoljningar = 0;
   return res;
 }
+
+const MAX_UPPFOLJNINGAR = 6;
+let uppfoljningar = 0;
 
 /** Posten slutar räknas som uppe. Den finns kvar, med skälet, så adminpanelen visar vad som hände. */
 export async function markeraBorta(loopaId: string, groupId: string | null, skal: string): Promise<void> {
