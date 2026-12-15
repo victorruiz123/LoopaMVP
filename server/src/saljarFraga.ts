@@ -47,9 +47,14 @@ const INGEN_FRAGA = new Set(["bedrageri", "tack_eller_avslut"]);
 
 export const SALJAR_VAG = "saljar-svar";
 
-/** SALJAR_FRAGA=pa slår på frågan. Av som förval. */
-export function saljarFragaPa(): boolean {
-  return (process.env.SALJAR_FRAGA ?? "av").trim().toLowerCase() === "pa";
+/**
+ * SALJAR_FRAGA slår på frågan: "pa" för alla kanaler, eller kanalerna med komma ("blocket"). Av som förval.
+ * Utan `kanal`: är den på för någon kanal? Ett svar säljaren redan gett gäller möbeln i alla kanaler.
+ */
+export function saljarFragaPa(kanal?: string): boolean {
+  const val = (process.env.SALJAR_FRAGA ?? "av").split(",").map((v) => v.trim().toLowerCase());
+  if (val.includes("pa")) return true;
+  return kanal ? val.includes(kanal.toLowerCase()) : val.includes("blocket") || val.includes("facebook");
 }
 
 export function fragaDagar(): number {
@@ -208,7 +213,7 @@ export function fragaSaljaren(
   meddelande: { typ: string; annonsStatus: string | null },
   beroenden: Partial<FragaBeroenden> = {},
 ): Promise<string | null> {
-  if (!saljarFragaPa() || !job) return Promise.resolve(null);
+  if (!saljarFragaPa(kanal) || !job) return Promise.resolve(null);
   const d = { ...standard, ...beroenden };
   return iKo(async () => {
     const forra = await lasFraga(job.id);

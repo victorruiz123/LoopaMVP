@@ -135,3 +135,11 @@ test("fel signatur och en äldre länk nekas", async () => {
   assert.equal((await svara(brev[0], "nej")).status, 403);
   assert.equal((await lasFraga("jobb-1"))!.svar, null);
 });
+
+test("SALJAR_FRAGA=blocket frågar bara om Blocket-meddelanden", async () => {
+  process.env.SALJAR_FRAGA = "blocket";
+  assert.equal(await fragaSaljaren(job(), "Facebook", fraga, d), null);
+  assert.equal(brev.length, 0);
+  await fragaSaljaren(job(), "Blocket", fraga, d);
+  assert.equal(brev.length, 1);
+});
