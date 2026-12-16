@@ -7,21 +7,10 @@ import BrandAvatar from "../components/BrandAvatar";
 import FlowSteps from "../components/FlowSteps";
 import FurnitureRender from "../components/FurnitureRender";
 import { archetypeFor, buildModel, parseDimensions } from "../lib/furnitureModel";
+import { delaUpp, visaMatt } from "../lib/matt";
+import { formatSek } from "../lib/price";
 import { usePageTitle } from "../lib/pageTitle";
 import { useT } from "../lib/i18n";
-
-/** Måttraderna i den ordning en möbel mäts, inte i den ordning källan råkade lista dem. */
-const DIM_ROWS: [RegExp, string][] = [
-  // Längden står först och i måttblocket, inte nere bland specifikationerna: för ett bord är den
-  // det längsta måttet och det modellen ritas på. Den låg tidigare utanför DIM_LABEL och hamnade
-  // därför under "Specifikationer", bredvid material och färg.
-  [/^(längd|langd|length)/i, "Längd"],
-  [/^(bredd|width)/i, "Bredd"],
-  [/^(djup|depth)/i, "Djup"],
-  [/^(höjd|hojd|height)$|^(total)?höjd/i, "Höjd"],
-  [/(sitthöjd|sitshöjd|seat height)/i, "Sitthöjd"],
-];
-const DIM_LABEL = /^(längd|langd|length|bredd|djup|höjd|hojd|sitthöjd|sitshöjd|width|depth|height|seat height)/i;
 
 const STATUS_LABELS: Record<string, string> = {
   full: "Allt belagt med källa",
@@ -32,9 +21,11 @@ const STATUS_LABELS: Record<string, string> = {
 /**
  * Annonsen, som den ser ut direkt efter modellvalet.
  *
- * NYPRIS VISAS INTE. Det är ett medvetet produktval: säljaren ska förhålla sig till vad möbeln är
- * värd i dag, inte till vad den kostade ny. Fältet finns kvar i datan och i annonsens underlag —
- * det är bara den här skärmen som håller det utanför.
+ * NYPRIS STÅR MED, ALLTID, under "Specifikationer" (beslut 2026-12-12). Det var tidigare utelämnat med motiveringen att
+ * säljaren ska förhålla sig till vad möbeln är värd i dag och inte till vad den kostade ny — men prisförslaget står
+ * på nästa skärm och är tydligt märkt som andrahandspris, och en uppgift som finns ska inte gömmas. Är nypriset okänt
+ * står det "Okänt" i stället för att raden försvinner: säljaren ska se att vi letat, inte undra om vi glömt.
+ * Länken står bara när sidan den pekar på gäller just den här möbeln (server/src/kallkontroll.ts).
  */
 export default function SpecsScreen({
   jobId,
@@ -66,10 +57,11 @@ export default function SpecsScreen({
   const name = card.identity.exactProduct ?? card.identity.variant ?? t("Möbel");
   usePageTitle("Mått och specifikationer");
   // Raderna visar attributets EGEN text ("80–82 cm"), inte ett avrundat tal: det säljaren ska
-  // kontrollera mot sin tumstock är det källan påstod.
-  const dimRows = DIM_ROWS.map(([re, label]) => ({ label, attr: card.attributes.find((a) => re.test(a.label)) })).filter(
-    (r) => r.attr,
-  );
+  // kontrollera mot sin tumstock är det källan påstod. Ett uppskattat mått står alltid med "ca".
+  // ALLA mått hamnar här — också armstödshöjd, sittdjup och rygghöjd — och inga bland specifikationerna (lib/matt.ts).
+  const { matt: dimRows, ovrigt: other } = useMemo(() => delaUpp(card.attributes), [card.attributes]);
+  const retail = card.pricing?.retailPriceSek ?? null;
+  const retailKalla = card.pricing?.retailPriceSourceUrl ?? null;
   /**
    * Samma modell och samma vy som annonsen ritar möbeln i.
    *
@@ -99,10 +91,12 @@ export default function SpecsScreen({
   // Ingen källa gav några mått, så de här kommer ur tabellen över typiska mått för möbeltypen. Frågan
   // under rubriken är densamma — kan det stämma? — men säljaren ska veta att det är en gissning hen
   // rättar, inte en uppgift hen kontrollerar.
-  const dimsEstimated = dimRows.length > 0 && dimRows.every((r) => r.attr!.estimated);
+  const dimsEstimated = dimRows.length > 0 && dimRows.every((r) => r.attr.estimated);
+  // Bara några är uppskattade (typiskt: bredden saknades hos källorna): de står med "ca" och säljaren ska veta att just de är gissningar.
+  const dimsDelvisEstimerade = !dimsEstimated && dimRows.some((r) => r.attr.estimated);
   // Måtten kommer ur måttminnet: andra säljare av samma modell har mätt dem. Frågan är densamma,
   // men hen ska veta att talen är uppmätta och inte belagda — och att hens eget svar bär vidare.
-  const dimsFranSaljare = dimRows.length > 0 && !dimsEstimated && dimRows.some((r) => r.attr!.fromSellers);
+  const dimsFranSaljare = dimRows.length > 0 && !dimsEstimated && dimRows.some((r) => r.attr.fromSellers);
   /**
    * Rättar måtten på plats. Bara värdena: raderna är de fem mått en möbel mäts i, och det säljaren
    * håller i är en tumstock, inte en lista att bygga om. Resten av uppgifterna rättas på annonsen.
@@ -112,7 +106,7 @@ export default function SpecsScreen({
    */
   const oppna = () => {
     setSparfel(null);
-    setUtkast(Object.fromEntries(dimRows.map(({ attr }) => [attr!.key + attr!.label, attr!.value])));
+    setUtkast(Object.fromEntries(dimRows.map(({ attr }) => [attr.key + attr.label, attr.value])));
   };
   const spara = async () => {
     if (!utkast || !jobId) return;
@@ -132,8 +126,6 @@ export default function SpecsScreen({
       setSparar(false);
     }
   };
-  // Måtten bor i sitt eget segment — de ska inte stå två gånger på samma skärm.
-  const other = card.attributes.filter((a) => !DIM_LABEL.test(a.label));
   return (
     <div className="screen screen-light specs-screen">
       <button className="btn btn-text btn-back" onClick={onBack}>
@@ -166,7 +158,9 @@ export default function SpecsScreen({
                   )
                 : dimsFranSaljare
                   ? t("Måtten är uppmätta av andra säljare av samma modell. Stämmer de på din?")
-                  : t("Såhär blev måtten. Kan det stämma?")}
+                  : dimsDelvisEstimerade
+                    ? t("Måtten med ca är uppskattade: de gick inte att belägga mot någon källa. Stämmer de?")
+                    : t("Såhär blev måtten. Kan det stämma?")}
             </p>
             {model && (
               <div className="dim-render">
@@ -177,18 +171,18 @@ export default function SpecsScreen({
               <div className="listing-edit">
                 <dl className="dim-list">
                   {dimRows.map(({ label, attr }) => (
-                    <div key={label} className="dim-row">
+                    <div key={attr.key + attr.label} className="dim-row">
                       <dt>
-                        <label htmlFor={`dim-${label}`}>{t(label)}</label>
+                        <label htmlFor={`dim-${attr.key + attr.label}`}>{t(label)}</label>
                       </dt>
                       <dd>
                         <input
-                          id={`dim-${label}`}
+                          id={`dim-${attr.key + attr.label}`}
                           className="listing-edit-varde dim-edit-varde"
-                          value={utkast[attr!.key + attr!.label] ?? ""}
-                          placeholder={attr!.value}
+                          value={utkast[attr.key + attr.label] ?? ""}
+                          placeholder={visaMatt(attr)}
                           onChange={(e) =>
-                            setUtkast((u) => (u ? { ...u, [attr!.key + attr!.label]: e.target.value } : u))
+                            setUtkast((u) => (u ? { ...u, [attr.key + attr.label]: e.target.value } : u))
                           }
                         />
                       </dd>
@@ -201,19 +195,19 @@ export default function SpecsScreen({
               <>
                 <dl className="dim-list">
                   {dimRows.map(({ label, attr }) => (
-                    <div key={label} className="dim-row">
+                    <div key={attr.key + attr.label} className="dim-row">
                       <dt>{t(label)}</dt>
                       <dd>
-                        {attr!.value}
-                        {attr!.sellerEdited ? (
+                        {visaMatt(attr)}
+                        {attr.sellerEdited ? (
                           <span className="card-est">{t("angivet av dig")}</span>
-                        ) : attr!.fromSellers ? (
+                        ) : attr.fromSellers ? (
                           /* Ingen källa gav måttet, men någon har mätt modellen: medianen av vad
                              säljare av samma möbel skrivit in här (se mattminne.ts på servern).
                              Märks som vad det är — det är varken belagt eller en gissning. */
                           <span className="card-est">{t("uppmätt av säljare")}</span>
                         ) : (
-                          attr!.estimated && <span className="card-est">{t("uppskattat")}</span>
+                          attr.estimated && <span className="card-est">{t("uppskattat")}</span>
                         )}
                       </dd>
                     </div>
@@ -229,33 +223,38 @@ export default function SpecsScreen({
           </section>
         )}
 
-        {other.length > 0 ? (
-          <section className="card-block">
-            <h3>{t("Specifikationer")}</h3>
-            <dl className="card-specs">
-              {other.map((a) => (
-                <div key={a.key + a.label} className="card-spec">
-                  <dt>{a.label}</dt>
-                  <dd>
-                    {a.value}
-                    {a.sourceUrl ? (
-                      <a className="card-src" href={a.sourceUrl} target="_blank" rel="noreferrer">
-                        {t("källa")}
-                      </a>
-                    ) : (
-                      a.estimated && <span className="card-est">{t("uppskattat")}</span>
-                    )}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </section>
-        ) : (
-          <section className="card-block">
-            <h3>{t("Specifikationer")}</h3>
-            <p className="muted small">{t("Inga specifikationer kunde beläggas mot en källa.")}</p>
-          </section>
-        )}
+        <section className="card-block">
+          <h3>{t("Specifikationer")}</h3>
+          <dl className="card-specs">
+            {/* Nypriset står ALLTID med, först. Okänt = "Okänt", aldrig en rad som försvinner. Länken kommer bara med när sidan gäller just den här möbeln. */}
+            <div className="card-spec card-spec-nypris">
+              <dt>{t("Nypris")}</dt>
+              <dd>
+                {retail !== null ? formatSek(retail) : <span className="muted">{t("Okänt")}</span>}
+                {retail !== null && retailKalla && (
+                  <a className="card-src" href={retailKalla} target="_blank" rel="noreferrer">
+                    {t("källa")}
+                  </a>
+                )}
+              </dd>
+            </div>
+            {other.map((a) => (
+              <div key={a.key + a.label} className="card-spec">
+                <dt>{a.label}</dt>
+                <dd>
+                  {a.value}
+                  {a.sourceUrl ? (
+                    <a className="card-src" href={a.sourceUrl} target="_blank" rel="noreferrer">
+                      {t("källa")}
+                    </a>
+                  ) : (
+                    a.estimated && <span className="card-est">{t("uppskattat")}</span>
+                  )}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </section>
       </div>
 
       <section className="card-block">

@@ -141,7 +141,7 @@ import {
 } from '../_shared/listing-guards'
 import { parseCandidates, pickAutoCandidate } from '../_shared/seller-candidates'
 import { ensureDimensions, mergeDimensionRows, parseDimensionRows } from '../_shared/seller-specs'
-import { estimatedDimensionsNote, typicalDimensions } from '../_shared/seller-typical-dimensions'
+import { estimatedDimensionsNote, estimatedRowsNote, typicalDimensions } from '../_shared/seller-typical-dimensions'
 
 /**
  * Identity the downstream stages treat as SETTLED. Once this exists, no stage
@@ -854,7 +854,7 @@ function assembleResult(
    * bär `estimated`, står kvar under "kunde inte bekräftas" och håller statusen på "delvis belagt".
    * En annons utan ett enda mått lämnar köparen med en fråga som bara säljaren kan svara på.
    */
-  const { attributes, basis: estimatedFrom } = ensureDimensions(merged, [
+  const ensured = ensureDimensions(merged, [
     identity.category,
     identity.exactProduct,
     identity.variant,
@@ -862,6 +862,7 @@ function assembleResult(
     str(parsed?.listing?.title),
     sellerNote,
   ])
+  const { attributes } = ensured
   let condition = normalizeCondition(parsed)
   const pricing = normalizePricing(parsed, research.sources, research.ok, research.text, guardNotes)
 
@@ -887,7 +888,11 @@ function assembleResult(
   const missingNotes = [
     ...(Array.isArray(parsed?.missingNotes) ? parsed.missingNotes.filter((m: unknown) => typeof m === 'string' && m.trim()) : []),
     ...guardNotes,
-    ...(estimatedFrom ? [estimatedDimensionsNote(estimatedFrom)] : []),
+    // Allt uppskattat: den gamla noten om att inget mått kunde beläggas. Bara några: noten säger vilka, så ingen läser
+    // de belagda raderna bredvid som gissningar.
+    ...(ensured.basis
+      ? [ensured.allEstimated ? estimatedDimensionsNote(ensured.basis) : estimatedRowsNote(ensured.added, ensured.basis)]
+      : []),
   ]
 
   return {

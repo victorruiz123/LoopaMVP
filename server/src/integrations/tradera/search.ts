@@ -280,19 +280,28 @@ function buildRequest(opts: {
    * mellan ett tomt direktsvep och ett fullt.
    */
   maxPriceSek?: number | null;
+  /** Förval Stockholm (butiken). 0 = hela Sverige — används av köpsökningen, se `searchTraderaWide`. */
+  countyId?: number;
+  /** Förval av: butiken söker bara i rubriker. Köpsökningen slår på den — fynden står ofta i beskrivningen. */
+  inDescription?: boolean;
+  minPriceSek?: number | null;
 }): string {
   const priceMax =
     opts.maxPriceSek && opts.maxPriceSek > 0
       ? `<PriceMaximum>${Math.round(opts.maxPriceSek)}</PriceMaximum>`
       : `<PriceMaximum xsi:nil="true"/>`;
+  const priceMin =
+    opts.minPriceSek && opts.minPriceSek > 0
+      ? `<PriceMinimum>${Math.round(opts.minPriceSek)}</PriceMinimum>`
+      : `<PriceMinimum xsi:nil="true"/>`;
   return `<SearchAdvanced xmlns="${NS}"><request>
   <SearchWords>${escapeXml(opts.words ?? "")}</SearchWords>
   <CategoryId>${opts.categoryId}</CategoryId>
-  <SearchInDescription>false</SearchInDescription>
-  <PriceMinimum xsi:nil="true"/>${priceMax}
+  <SearchInDescription>${opts.inDescription ? "true" : "false"}</SearchInDescription>
+  ${priceMin}${priceMax}
   <BidsMinimum xsi:nil="true"/><BidsMaximum xsi:nil="true"/>
   <ZipCode></ZipCode>
-  <CountyId>${STOCKHOLM_COUNTY_ID}</CountyId>
+  <CountyId>${opts.countyId ?? STOCKHOLM_COUNTY_ID}</CountyId>
   <Alias></Alias>
   <OrderBy>Relevance</OrderBy>
   <ItemStatus>Active</ItemStatus>
@@ -421,6 +430,45 @@ export async function searchForCategory(
     throw new TraderaSearchError(`Alla kategorisökningar föll. Första: ${failures[0]}`);
   }
   return [...new Map(all.map((p) => [p.id, p])).values()];
+}
+
+/**
+ * Köpsökningens Tradera-anrop: hela Sverige, alla kategorier, sökning även i beskrivningen.
+ *
+ * Skild från butikens sökningar med flit — de är byggda för möbler i Stockholm och får inte ändra
+ * beteende. Ett anrop per sökfras (inga sidor, inga kategorier): Traderas anropstak är okänt för vårt
+ * konto, så anroparen bestämmer hur många fraser som får gå iväg. Cachas på samma sätt som resten.
+ */
+export async function searchTraderaWide(
+  words: string,
+  opts: { minPriceSek?: number | null; maxPriceSek?: number | null; perPage?: number } = {},
+): Promise<Product[]> {
+  const perPage = opts.perPage ?? 50;
+  const key = `wide:${fold(words)}:${opts.minPriceSek ?? ""}:${opts.maxPriceSek ?? ""}:${perPage}`;
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.products;
+
+  const xml = await callSoap(
+    "SearchAdvanced",
+    buildRequest({
+      categoryId: 0,
+      words,
+      page: 1,
+      perPage,
+      maxPriceSek: opts.maxPriceSek ?? null,
+      minPriceSek: opts.minPriceSek ?? null,
+      countyId: 0,
+      inDescription: true,
+    }),
+    AbortSignal.timeout(10_000),
+  );
+  const products: Product[] = [];
+  for (const block of xml.split("<Items>").slice(1)) {
+    const p = itemToProduct(block, []);
+    if (p) products.push(p);
+  }
+  cache.set(key, { at: Date.now(), products });
+  return products;
 }
 
 /** Bara för tester och för en påtvingad omhämtning. */

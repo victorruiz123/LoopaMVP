@@ -19,6 +19,12 @@ import { typicalDimensions } from './seller-typical-dimensions'
 const CANONICAL: Array<{ key: string; label: string; re: RegExp }> = [
   { key: 'sitthojd', label: 'Sitthöjd', re: /^(sitth|sitsh|seat ?h)/i },
   { key: 'sittdjup', label: 'Sittdjup', re: /^(sittd|sitsd|seat ?d)/i },
+  // "Total bredd" och "Övergripande höjd" är möbelns egna mått, samma rad som "Bredd" och "Höjd". Utan de här
+  // raderna såg ensureDimensions en soffa med "Total bredd 200 cm" som en utan bredd och la till en gissning bredvid.
+  { key: 'bredd', label: 'Bredd', re: /^(total|totala|övergripande|overall)\s?(bredd|width)/i },
+  { key: 'djup', label: 'Djup', re: /^(total|totala|övergripande|overall)\s?(djup|depth)/i },
+  { key: 'hojd', label: 'Höjd', re: /^(total|totala|övergripande|overall)\s?(höjd|hojd|height)/i },
+  { key: 'langd', label: 'Längd', re: /^(total|totala|övergripande|overall)\s?(längd|langd|length)/i },
   { key: 'bredd', label: 'Bredd', re: /^(bredd|width)/i },
   { key: 'djup', label: 'Djup', re: /^(djup|depth)/i },
   { key: 'hojd', label: 'Höjd', re: /^(höjd|hojd|height)/i },
@@ -123,26 +129,82 @@ export function mergeDimensionRows(attributes: ProductAttribute[], rows: Product
   return [...kept, ...missing]
 }
 
-/** De mått en möbel mäts i. Sitthöjden räknas inte: en stol med bara sitthöjd saknar fortfarande sina mått. */
-const MAIN_ROWS = ['bredd', 'djup', 'hojd', 'langd', 'diameter']
+/** De tre sidorna en möbel kan ha på golvet. Två av dem räcker för att veta hur stor den är. */
+const HORIZONTAL = ['langd', 'bredd', 'djup']
+
+export interface EnsuredDimensions {
+  attributes: ProductAttribute[]
+  /** Vad uppskattningen utgår från ("en 3-sitssoffa"). Null när inget behövde fyllas på. */
+  basis: string | null
+  /** Etiketterna på raderna som lades till, i den ordning de lades till. Tom när inget behövde fyllas på. */
+  added: string[]
+  /** Inget belagt mått finns kvar: ALLT på raden är uppskattat. Då gäller den gamla noten, inte "några av dem". */
+  allEstimated: boolean
+}
 
 /**
- * Annonsen får aldrig gå ut utan mått.
+ * Annonsen får aldrig gå ut med ett grundmått som saknas utan att det syns.
  *
- * Har varken struktureringen, MÅTT-raderna eller LIKNANDE-raderna gett ett enda mått fylls de på med
- * typiska mått för möbeltypen — märkta som uppskattade, aldrig som belägg. Se
- * seller-typical-dimensions.ts för varför, och för vad "uppskattad" betyder i resten av kedjan.
+ * RAD FÖR RAD. Förut fylldes typiska mått på bara när INGET huvudmått fanns — hittades djupet och höjden fick
+ * annonsen därför ingen bredd alls, och säljaren stod med en möbelbild som ritade 200 cm bred och en lista som teg
+ * om bredden. Nu fylls varje grundmått som saknas på med typiska mått för möbeltypen, märkta som uppskattade
+ * ("ca 210 cm", `estimated: true`) och aldrig som belägg. Det belagda rörs aldrig, och det första riktiga måttet som
+ * dyker upp ersätter uppskattningen av samma rad (mergeDimensionRows här, mergeSpecs i servern).
+ * Se seller-typical-dimensions.ts för vad "uppskattad" betyder i resten av kedjan.
  *
- * `basis` är null när inget behövde fyllas på; då fanns måtten redan.
+ * Grundmått = möbelns sidor på golvet och höjden, plus sitthöjden för sittmöbler. Armstödshöjd, rygghöjd och andra
+ * delmått uppskattas aldrig: de gissas inte från möbeltypen, och hittas de inte är det ärligare att tiga.
+ *
+ * `skip` är de rader som INTE får fyllas på ("bredd", "hojd" …) — de som forskningen hållit tillbaka för att de skiljer
+ * sig mellan utförandena. Då ska säljaren välja utförande, inte få en gissning som ser ut som ett svar.
  */
 export function ensureDimensions(
   attributes: ProductAttribute[],
   context: Array<string | null | undefined>,
-): { attributes: ProductAttribute[]; basis: string | null } {
+  skip: string[] = [],
+  /**
+   * Uppskattningar som är BÄTTRE än tabellens: sökningen själv har skrivit "bredd 202 (uppskattat)" för just den här möbeln. De används i stället för
+   * typvärdet när raden saknas, och bär samma märkning (`estimated`, "ca"). Ingen hint ersätter något belagt, och en hint för en rad som redan finns ignoreras.
+   */
+  hints: ProductAttribute[] = [],
+): EnsuredDimensions {
   const covered = new Set(attributes.flatMap(rowsCovered))
-  if (MAIN_ROWS.some((row) => covered.has(row))) return { attributes, basis: null }
   const typical = typicalDimensions(context)
-  const missing = typical.attributes.filter((a) => !covered.has(a.key))
-  if (missing.length === 0) return { attributes, basis: null }
-  return { attributes: [...attributes, ...missing], basis: typical.basis }
+  const typicalRow = new Map(typical.attributes.map((a) => [a.key, a]))
+  for (const h of hints) if (h.estimated && h.key) typicalRow.set(h.key, h)
+  const add: ProductAttribute[] = []
+  const take = (from: string, as?: { key: string; label: string }) => {
+    const row = typicalRow.get(from)
+    const key = as?.key ?? from
+    if (!row || skip.includes(key) || covered.has(key)) return
+    add.push(as ? { ...row, ...as } : row)
+  }
+
+  // En rund möbel har en diameter och ingen bredd eller djup att fylla på.
+  if (!covered.has('diameter')) {
+    const have = HORIZONTAL.filter((k) => covered.has(k))
+    if (typical.lengthFirst) {
+      // Bord, sängar, mattor: längd × bredd. En källa som skriver "Bredd" om långsidan saknar djupet, och en som
+      // bara skriver "Djup" saknar långsidan. Två sidor räcker — då är golvytan känd.
+      if (have.length === 0) {
+        take('langd')
+        take('bredd')
+      } else if (have.length === 1) {
+        if (have[0] === 'langd') take('bredd')
+        else if (have[0] === 'bredd') take('bredd', { key: 'djup', label: 'Djup' })
+        else take('langd')
+      }
+    } else {
+      // Soffor och stolar skrivs ofta med "Längd" om bredden: samma mått, så den ersätter bredden.
+      if (!covered.has('bredd') && !covered.has('langd')) take('bredd')
+      take('djup')
+    }
+  }
+  take('hojd')
+  take('sitthojd')
+
+  if (add.length === 0) return { attributes, basis: null, added: [], allEstimated: false }
+  const merged = [...attributes, ...add]
+  const anyMeasured = merged.some((a) => !a.estimated && rowsCovered(a).some((k) => k !== 'vikt'))
+  return { attributes: merged, basis: typical.basis, added: add.map((a) => a.label), allEstimated: !anyMeasured }
 }

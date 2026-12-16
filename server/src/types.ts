@@ -175,7 +175,13 @@ export interface ModelCandidate {
    * Undertypen kandidaten menar när samma namn är två olika möbler ("barstol": IKEA NORDVIKEN finns som matstol och som barstol), läst ur kandidatens egna ord (externalImages.ts,
    * undertypForKandidat). Styr sökfrågan till referensbilden, titelurvalet, bildkontrollen och registrets nyckel. Bara appjobb sätter den.
    */
-  undertyp?: "barstol" | null;
+  undertyp?: "barstol" | "puff" | null;
+  /** Källsidorna AI-läget angav för just det här förslaget (forslagskallor.ts). */
+  citerade?: string[];
+  /** Utförandet kortets bild måste visa ("3-sits", "3-sits divan"), ur AI-lägets rubrik för förslaget (variantgrind.ts). Bara soffor. */
+  utforande?: string | null;
+  /** Säger AI-lägets svar att modellen är utgången (true), aktuell (false) eller inget (null)? Visas när ingen bild finns (forslag.ts). */
+  discontinued?: boolean | null;
   confidence: "strong" | "likely" | "possible";
   /** Kort text som skiljer kandidaterna åt, t.ex. "hög rygg, teakstomme". */
   distinguishingDetail: string | null;

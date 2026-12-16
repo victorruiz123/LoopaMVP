@@ -12,6 +12,9 @@
 
 import { createRoot } from "react-dom/client";
 import { supabase } from "../lib/supabase";
+import { AuthProvider } from "../auth/AuthProvider";
+import { LanguageProvider } from "../lib/i18n";
+import { initViewMode } from "../lib/viewMode";
 import ListingView from "../components/ListingView";
 import SellWithLoopa from "../components/SellWithLoopa";
 import type { CardDamage, GeneratedListing, TraderaState } from "../types";
@@ -252,4 +255,12 @@ function Preview() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(<Preview />);
+// Samma kontext som appen (språk, konto, dator/telefon-läge) — ListingView och SellWithLoopa läser alla tre.
+initViewMode();
+createRoot(document.getElementById("root")!).render(
+  <LanguageProvider>
+    <AuthProvider>
+      <Preview />
+    </AuthProvider>
+  </LanguageProvider>,
+);

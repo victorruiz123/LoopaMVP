@@ -47,6 +47,8 @@ export function familjerI(text: string): Set<Typfamilj> {
   if (/stol| chairs? |stool|stuhl/.test(t.replace(/armchair|arm chair|fatolj\w*|fauteuil|lounge chair|easy chair|loungestol|karmstol/g, " "))) out.add("stol");
   if (/ tables? |bord | bord|desk/.test(t)) out.add("bord");
   if (/ bed |sang | sang|mattress|madrass/.test(t)) out.add("sang");
+  // Pall och fotpall räknas till stolsfamiljen, men bara när inget annat ord säger vad möbeln är: "Fåtölj med fotpall" är en fåtölj, "Sandhamn fotpall" är ingen soffa.
+  if (out.size === 0 && /fotpall|sittpall|barpall| pall(ar)? |ottoman|sittpuff| puff | pouf /.test(t)) out.add("stol");
   return out;
 }
 
@@ -58,7 +60,7 @@ const SV_NAMN: Record<Typfamilj, string> = { fatolj: "fåtölj", soffa: "soffa",
  * om modellen, produktsidans adress, förklaringen) och går in i sökfrågan, titelurvalet, bildkontrollen och registrets nyckel.
  * Bara de undertyper där bilden verkligen är en annan möbel: lägg till fler här när de visar sig (hörnsoffa, bäddsoffa, kontorsstol).
  */
-export type Undertyp = "barstol";
+export type Undertyp = "barstol" | "puff";
 const UNDERTYP: Record<Undertyp, { fam: Typfamilj; ord: RegExp; motsatt: RegExp; svenska: string; beskrivning: string }> = {
   barstol: {
     fam: "stol",
@@ -70,13 +72,28 @@ const UNDERTYP: Record<Undertyp, { fam: Typfamilj; ord: RegExp; motsatt: RegExp;
       "en BARSTOL (bänkhöjdsstol): en hög stol vars sits sitter högt över golvet (ungefär 60–80 cm, i höjd med en bardisk eller köksö), med långa ben och oftast ett fotstöd eller en tvärslå långt ned. " +
       "En vanlig matstol eller köksstol med normal sitthöjd (ungefär 45 cm, korta ben, ingen fotpinne högt upp) är INTE en barstol, hur lik den än är i formen",
   },
+  // PUFF (2026-12-14): typen ur säljarens foto säger "stol" för en sittpuff, och då sökte och bedömde bildletandet stolar (Bolia Zyl Puff: tre av fyra kort utan bild).
+  puff: {
+    fam: "stol",
+    ord: /(?:^| )(?:sitt|fot)?puff(?:en|ar)?(?: |$)|pouf|ottoman|sittpall|fotpall|(?:^| )pall(?:en|ar)?(?: |$)|footstool/,
+    motsatt: /matstol|koksstol|dining chair|karmstol|armchair|fatolj|kontorsstol|office chair|barstol|bar stool/,
+    svenska: "puff",
+    beskrivning:
+      "en PUFF, sittpuff eller pall: en låg sittmöbel UTAN ryggstöd och armstöd, ofta stoppad och rund eller fyrkantig. En stol eller fåtölj med ryggstöd är INTE en puff",
+  },
 };
 
 /** Undertypen en text (svarets rad om modellen, en adress, en titel) säger — eller null. Texten normaliseras först ("bänkhöjd" och "bankhojd" är samma ord). */
 export function undertypI(text: string): Undertyp | null {
-  const t = ` ${norm(text)} `;
-  return (Object.keys(UNDERTYP) as Undertyp[]).find((u) => UNDERTYP[u].ord.test(t)) ?? null;
+  // Bara barstolen läses ur löptext: "finns med pall" i raderna om en stol gör den inte till en pall. Puffen avgörs av modellens NAMN (puffINamnet).
+  return UNDERTYP.barstol.ord.test(` ${norm(text)} `) ? "barstol" : null;
 }
+
+/** Säger modellens eget namn att den är en puff eller pall ("Zyl Puff", "Sandhamn fotpall")? */
+export const puffINamnet = (model: string): boolean => UNDERTYP.puff.ord.test(` ${norm(model)} `);
+
+/** Nämner texten undertypen ("barstol", "puff")? */
+export const namnerUndertyp = (text: string, u: Undertyp): boolean => UNDERTYP[u].ord.test(` ${norm(text)} `);
 
 /** Säger texten uttryckligen att det är den VANLIGA varianten ("matstol", "dining chair") och inget om undertypen? Då är kandidaten inte undertypen, även om en källa längre bort nämner den. */
 export function motsagerUndertyp(text: string, u: Undertyp): boolean {
@@ -132,12 +149,22 @@ export type BildtypKontroll = (miniatyr: Buffer, fam: Typfamilj, lokalAdress: st
 export async function typFranFoto(absPath: string): Promise<string | null> {
   if (!process.env.GEMINI_API_KEY) return null;
   try {
-    const bytes = await readFile(absPath);
+    return await typFranBytes(await readFile(absPath));
+  } catch (err) {
+    console.warn(`[bildtyp] kunde inte läsa fotot: ${err instanceof Error ? err.message.slice(0, 120) : String(err)}`);
+    return null;
+  }
+}
+
+/** Samma fråga för en bild som bara finns i minnet (omslagsfotot innan jobbet är skapat). */
+export async function typFranBytes(bytes: Buffer, mimeType = "image/jpeg"): Promise<string | null> {
+  if (!process.env.GEMINI_API_KEY) return null;
+  try {
     const svar = await callGeminiStructured<{ typ: Typfamilj | "annat" }>({
       purpose: "mobeltyp_foto",
       systemPrompt: "Du ser ett foto av en möbel som säljs. Säg vilken sorts möbel den är.",
       userPrompt: "Vilken sorts möbel är det på fotot? fatolj = en sittmöbel för EN person, soffa = två eller fler sitsar, stol = stol/barstol/pall, bord, sang. Annat om inget av dem.",
-      images: [{ mimeType: "image/jpeg", base64: bytes.toString("base64") }],
+      images: [{ mimeType, base64: bytes.toString("base64") }],
       responseSchema: {
         type: Type.OBJECT,
         properties: { typ: { type: Type.STRING, enum: ["fatolj", "soffa", "stol", "bord", "sang", "annat"] } },
@@ -161,6 +188,15 @@ const BESKRIVNING: Record<Typfamilj, string> = {
   bord: "bord",
   sang: "säng",
 };
+
+/** Kategorins svenska namn ("fåtölj"), för loggar och instruktioner. */
+export const typnamn = (fam: Typfamilj): string => SV_NAMN[fam];
+
+/**
+ * Vad kategorin ÄR, i ord som en bildbedömare kan hålla sig till — och vad den inte är. Familjens förklaring, plus undertypens ("en BARSTOL …") när kandidaten har en. Används av både bildkontrollen och
+ * det jämförande valet (referensbild.ts), så att båda har samma gräns mellan fåtölj och soffa.
+ */
+export const kategoribeskrivning = (fam: Typfamilj, undertyp: Undertyp | null = null): string => (undertyp ? UNDERTYP[undertyp].beskrivning : BESKRIVNING[fam]);
 
 const MOTIV = ["fatolj", "soffa", "stol", "bord", "sang", "annat"] as const;
 const BILDSLAG = ["foto", "ritning", "annat"] as const;
@@ -295,6 +331,8 @@ export interface Referensbedomning {
   katalog: boolean | null;
   /** Är möbeln den undertyp som efterfrågas? Null när ingen undertyp efterfrågas. */
   undertyp: boolean | null;
+  /** Vad bilden visar som huvudmotiv ("fatolj", "soffa" … eller "annat"), när bedömaren svarat. Kategorigrinden (kategorigrind.ts) jämför det direkt med kandidatens kategori. */
+  motiv?: string | null;
 }
 export type ReferensKontroll = (miniatyr: Buffer, fam: Typfamilj, undertyp: Undertyp | null, lokalAdress: string) => Promise<Referensbedomning>;
 
@@ -322,6 +360,7 @@ const fragaReferens: ReferensKontroll = async (miniatyr, fam, undertyp) => {
         "katalog är true bara när det är ett professionellt produktfoto: möbeln fristående mot en ren eller neutral bakgrund (vit, grå, enfärgad) eller i en uppställd, ljus " +
         "butiks- eller katalogmiljö, jämnt ljus och skarp. katalog är false för en ögonblicksbild som någon tagit hemma, i en källare, ett garage eller en butik, för en annons-bild " +
         "(andrahandsannons) med kartonger, golv, väggar eller andra saker i bakgrunden, och för ett rum där möbeln bara är en del av inredningen." +
+        (undertyp === "puff" ? ' En puff, sittpuff eller pall räknas som motivet "stol".' : "") +
         (undertyp ? ` undertyp_ratt är true bara när huvudmotivet är ${UNDERTYP[undertyp].beskrivning}; annars false.` : ""),
       userPrompt: `Vilken sorts möbel är huvudmotivet? Vi letar efter: ${BESKRIVNING[fam]}${undertyp ? `, närmare bestämt ${UNDERTYP[undertyp].svenska}` : ""}.`,
       images: [{ mimeType: "image/jpeg", base64: miniatyr.toString("base64") }],
@@ -342,7 +381,7 @@ const fragaReferens: ReferensKontroll = async (miniatyr, fam, undertyp) => {
       fallbackTimeoutMs: 10_000,
     });
     const typ = svar.data.motiv === fam && svar.data.bild === "foto" && svar.data.helt === true;
-    return { typ, katalog: typ && svar.data.katalog === true, undertyp: undertyp ? svar.data.undertyp_ratt === true : null };
+    return { typ, katalog: typ && svar.data.katalog === true, undertyp: undertyp ? svar.data.undertyp_ratt === true : null, motiv: svar.data.motiv ?? null };
   } catch (err) {
     console.warn(`[bildtyp] referenskontrollen kunde inte avgöra: ${err instanceof Error ? err.message.slice(0, 120) : String(err)}`);
     return OKAND_BEDOMNING;

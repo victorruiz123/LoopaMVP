@@ -31,7 +31,12 @@ export interface LoopaAppBridge {
   /** Laddar AI-läget och lägger in bilderna (utan att fråga något). Görs medan webben läser möbeltypen ur fotot, så att den tiden ligger bakom uppladdningen. */
   prepare(input: { images: string[] }): Promise<{ ok: true }>;
   /** Frågan om vilken modell det är, med möbeltypen i ("vilka Sits fåtöljer kan det vara?"). Svarar med AI-lägets text och länkarna på sidan. Samtalet ligger kvar i webbvyn för `askSpecs`. */
-  identify(input: { brand: string; furnitureType: string | null }): Promise<{ answer: string; links: string[] }>;
+  identify(input: {
+    brand: string;
+    furnitureType: string | null;
+    /** Frågan ställs före jobbet (vid omslagsfotot): servern läser då möbeltypen ur bilden och översätter svaret direkt. */
+    typUrBild?: boolean;
+  }): Promise<{ answer: string; links: string[]; furnitureType?: string | null; forslagLankar?: Array<{ rubrik: string; lankar: string[] }> }>;
   /**
    * Uppföljningsfrågan i samma samtal, ställd EFTER att säljaren valt modell: vilken exakt variant det är (ur bilderna), och mått, material och nypris för just den.
    * `furnitureType`: möbeltypen på svenska ("stol"), så att frågan kan säga vad det är.

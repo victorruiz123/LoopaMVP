@@ -1,5 +1,5 @@
 /**
- * GOOGLES BILDRADER: modellkortens bilder ur samma sökning som identifierar modellen.
+ * GOOGLES BILDRADER (bildtestet, se bildtest.ts).
  *
  * När frågan till AI-läget har ett foto OCH ber om exempelbilder ritar Google en rad bilder per modell. SerpApis tolkade JSON saknar dem, men de ligger i den råa sidan
  * (search_metadata.raw_html_file; ingår i samma sökning):
@@ -9,17 +9,14 @@
  */
 
 import { createHash } from "node:crypto";
-import { motsagerTyp, typfamilj } from "../candidateType.js";
+import { typfamilj, type Undertyp } from "../candidateType.js";
 import { lokalOriginalbild, sparaInbaddadKandidatbild } from "../kandidatbild.js";
+import { filnamnUr, grindBild, kravFran, loggaAvvisad, textDom } from "../kategorigrind.js";
+import { utforandeGrind } from "../variantgrind.js";
+import { langreSyskon, namnerSyskon } from "../forslag.js";
+import { basnamn } from "../storlek.js";
 
 const log = (...a: unknown[]) => console.log("[google-bilder]", ...a);
-
-/** Läggs efter identifieringsfrågan (PROMPT). Utan den, och utan foto, ritar AI-läget inga bildrader. */
-export const BILDBEGARAN =
-  "Visa dessutom en exempelbild från internet för varje förslag, direkt under modellens namn. Bilden ska visa hela möbeln av just den modellen, " +
-  "helst en produktbild mot vit bakgrund från tillverkarens eller en återförsäljares produktsida, i den variant som mest liknar möbeln på bilden " +
-  "jag skickade (klädsel, färg och underrede). Visa inte bilden jag skickade, och använd en bild ur en begagnatannons bara om ingen annan finns. " +
-  "Skriv adressen till sidan som exempelbilden kommer från. Hittar du ingen bild som säkert visar rätt modell, skriv det hellre än att visa en annan möbel.";
 
 export interface GoogleBild {
   titel: string;
@@ -92,7 +89,7 @@ export function aliasUrSvaret(answer: string, model: string): string[] {
 export function bildKandidater(
   bilder: GoogleBild[],
   html: string,
-  c: { brand: string; model: string; productType: string | null },
+  c: { brand: string; model: string; productType: string | null; utforande?: string | null },
   alias: string[],
   allaModeller: string[],
 ): GoogleBild[] {
@@ -106,14 +103,16 @@ export function bildKandidater(
   const egen = (b: GoogleBild) => fran >= 0 && b.at > fran && b.at < till;
   const fam = typfamilj(c.productType);
   const grupp = (b: GoogleBild): number => {
-    if (nammer(b.titel, c.model)) return egen(b) ? 0 : 1;
+    if (nammer(b.titel, basnamn(c.model))) return egen(b) ? 0 : 1;
     if (alias.some((a) => nammer(b.titel, a))) return egen(b) ? 2 : 3;
     return -1;
   };
   const sedda = new Set<string>();
+  // Ett annat korts längre namn ("Stockholm Premium" för "Stockholm") i titeln eller adressen: bilden visar syskonet.
+  const syskon = langreSyskon(c.model, allaModeller);
   return bilder
     .map((b) => ({ b, g: grupp(b) }))
-    .filter(({ b, g }) => g >= 0 && !ANDRAHAND.test(`${b.titel} ${b.kalla ?? ""} ${b.original ?? ""}`) && !(fam && motsagerTyp(b.titel, fam)))
+    .filter(({ b, g }) => g >= 0 && !namnerSyskon([b.titel, b.kalla, b.original], syskon) && !ANDRAHAND.test(`${b.titel} ${b.kalla ?? ""} ${b.original ?? ""}`) && !(fam && textDom({ fam, undertyp: null, bort: [c.brand, c.model] }, [b.titel], [b.kalla]) === "fel") && utforandeGrind(fam, c.utforande, [b.titel, b.kalla, b.original], [c.brand, c.model]).ok)
     .sort((x, y) => x.g - y.g || x.b.at - y.b.at)
     .map(({ b }) => b)
     .filter((b) => !sedda.has(b.dataUri) && !!sedda.add(b.dataUri));
@@ -150,16 +149,48 @@ export async function forberedGoogleBilder(answer: string, raHtmlUrl: string | n
   }
 }
 
+/**
+ * Originalen hämtas I FÖRVÄG, medan servern översätter svaret till kort (structureExternalAnswer: 10–20 s, mätt 2026-11-25). Utan det började nedladdningen först när korten fanns, och
+ * väljarskärmen väntade på den (6 s tidsgräns per original).
+ *
+ * ÄNDRAR INGET I VALET. Det här lägger bara bilderna på disk (samma cache som lokalOriginalbild läser); valjGoogleBilder gör sedan exakt samma urval som förut med de riktiga korten, och
+ * hittar originalen färdiga när namnen stämmer. Namnen här är svarets egna (proposalNames, samma som bildsökningen i förväg använder). Stämmer de inte med kortens namn hämtar valet sina
+ * original som förut, och det som hämtades i förväg är bara en bild på disk som ingen använde. Kostar ingen sökning och inget AI-anrop. Kastar aldrig.
+ */
+export function forvarmGoogleBilder(answer: string, brand: string, productType: string | null, namn: string[], hamtaOriginal: (url: string) => Promise<unknown> = lokalOriginalbild): number {
+  const sida = sidor.get(nyckel(answer));
+  if (!sida || namn.length === 0) return 0;
+  const adresser = new Set<string>();
+  for (const model of namn) {
+    try {
+      const kand = bildKandidater(sida.bilder, sida.html, { brand, model, productType }, aliasUrSvaret(answer, model), namn);
+      // Samma två som valet provar (de två första med original, i valets ordning).
+      for (const b of kand.filter((k) => k.original).slice(0, 2)) adresser.add(b.original!);
+    } catch {
+      /* förvärmningen får aldrig fälla något */
+    }
+  }
+  for (const url of adresser) void Promise.resolve().then(() => hamtaOriginal(url)).catch(() => undefined);
+  if (adresser.size) log(`hämtar ${adresser.size} original i förväg åt ${namn.join(", ")}`);
+  return adresser.size;
+}
+
 export interface ValdBild {
   url: string;
   source: string | null;
 }
 
-/** Kortbilden per modell: den första av Googles bilder som klarar titelkontrollen (bildKandidater), eller ingen. Inget AI-anrop. Kastar aldrig för en enskild modell. */
+/**
+ * Kortbilden per modell: den första av Googles bilder som klarar titelkontrollen (bildKandidater) OCH kategorigrinden (kategorigrind.ts), eller ingen. Kastar aldrig för en enskild modell.
+ *
+ * Titeln ("Stockholm | Soffadirekt") säger modellen men inte vilken kategori bilden visar: samma serie har både soffa och fåtölj, och Googles rad blandar dem. Förut valdes bilden på titeln ensam och
+ * kortet för en soffa kunde få fåtöljen. Nu granskas varje bild som kan bli vald av ett fristående bildomdöme (ett litet anrop, cachat på innehållet), parallellt för de två originalen, och den
+ * första i Googles ordning som klarar det vinner. Kategorin okänd = ingen kontroll, som förut.
+ */
 export async function valjGoogleBilder(
   jobId: string,
   answer: string,
-  candidates: Array<{ brand: string; model: string; productType?: string | null }>,
+  candidates: Array<{ brand: string; model: string; productType?: string | null; undertyp?: Undertyp | null; utforande?: string | null }>,
 ): Promise<Map<string, ValdBild>> {
   const ut = new Map<string, ValdBild>();
   const sida = sidor.get(nyckel(answer));
@@ -171,19 +202,30 @@ export async function valjGoogleBilder(
   await Promise.all(
     candidates.map(async (c) => {
       try {
-        const kand = bildKandidater(sida.bilder, sida.html, { brand: c.brand, model: c.model, productType: c.productType ?? null }, aliasUrSvaret(answer, c.model), namnen);
+        const kand = bildKandidater(sida.bilder, sida.html, { brand: c.brand, model: c.model, productType: c.productType ?? null, utforande: c.utforande ?? null }, aliasUrSvaret(answer, c.model), namnen);
+        const krav = kravFran(c);
         const ta = (b: GoogleBild, url: string, vilken: string) => {
           ut.set(c.model, { url, source: b.kalla });
           log(`${jobId.slice(0, 8)} ${c.model}: "${b.titel.slice(0, 80)}" (${vilken})`);
         };
-        // Först originalet: hela möbeln i full upplösning. Högst två försök, så att en butik som inte svarar inte drar ut på tiden.
-        for (const b of kand.filter((k) => k.original).slice(0, 2)) {
-          const url = await lokalOriginalbild(b.original!);
+        /** Den hämtade bilden om den visar rätt kategori, annars null. Bildens egna ord (Googles titel, filnamnet) bekräftar bara när bildomdömet inte gick att göra. */
+        const granska = async (url: string | null, b: GoogleBild): Promise<string | null> => {
+          if (!url) return null;
+          const g = await grindBild(url, krav, [b.titel, b.original ? filnamnUr(b.original) : null], [b.kalla, b.original]);
+          if (!g.ok) loggaAvvisad(`${jobId.slice(0, 8)} ${c.model}`, `"${b.titel.slice(0, 60)}"`, g.skal);
+          return g.ok ? url : null;
+        };
+        // Först originalet: hela möbeln i full upplösning. Högst två försök, så att en butik som inte svarar inte drar ut på tiden. Båda hämtas (och granskas) SAMTIDIGT men väljs i ordning:
+        // det första som gick att hämta och är rätt kategori vinner, precis som när de hämtades efter varandra — bara utan att vänta ut det förstas tidsgräns innan det andra börjar.
+        const forsok = kand.filter((k) => k.original).slice(0, 2).map((b) => ({ b, url: lokalOriginalbild(b.original!).catch(() => null).then((u) => granska(u, b)) }));
+        for (const { b, url: p } of forsok) {
+          const url = await p;
           if (url) return ta(b, url, "originalet");
         }
-        // Annars rutan ur Googles bildrad (kan vara beskuren och liten, men finns alltid). Går en inte att spara tas nästa i ordningen.
-        for (const b of kand) {
-          const url = await sparaInbaddadKandidatbild(b.dataUri);
+        // Annars rutan ur Googles bildrad (kan vara beskuren och liten, men finns alltid). De fyra första sparas och granskas samtidigt; den första i ordningen som duger tas.
+        const reserv = kand.slice(0, 4).map((b) => ({ b, url: sparaInbaddadKandidatbild(b.dataUri).catch(() => null).then((u) => granska(u, b)) }));
+        for (const { b, url: p } of reserv) {
+          const url = await p;
           if (url) return ta(b, url, "Googles ruta");
         }
         log(`${jobId.slice(0, 8)} ${c.model}: ingen bild (${kand.length} passande titlar)`);

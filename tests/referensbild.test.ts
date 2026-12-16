@@ -20,6 +20,11 @@ process.on("exit", () => {
 });
 
 const R = await import("../server/src/referensbild.js");
+const { settReferensKontroll, glomBildtypsavgoranden } = await import("../server/src/candidateType.js");
+/** Bildomdömet (kategorigrinden, kategorigrind.ts): som standard visar varje bild precis den kategori som efterfrågas. Proven längre ned sätter egna svar där kategorin är själva poängen. */
+const RATT_KATEGORI = async (_b: Buffer, fam: string) => ({ typ: true, katalog: true, undertyp: null, motiv: fam });
+settReferensKontroll(RATT_KATEGORI as never);
+
 const { createJob, getJob, persist } = await import("../server/src/jobStore.js");
 const { applyExternalImages } = await import("../server/src/pipeline/identify.js");
 const { registreradKandidatbild } = await import("../server/src/kandidatbild.js");

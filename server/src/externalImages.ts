@@ -1,4 +1,8 @@
-import { bekraftarTyp, familjerI, motsagerTyp, motsagerUndertyp, typfamilj, undertypI, type Undertyp } from "./candidateType.js";
+import { bekraftarTyp, familjerI, motsagerTyp, motsagerUndertyp, typfamilj, undertypI, namnerUndertyp, puffINamnet, type Undertyp } from "./candidateType.js";
+import { utanNamn } from "./kategorigrind.js";
+import { utforandeGrind } from "./variantgrind.js";
+import { namnerSyskon } from "./forslag.js";
+import { basnamn } from "./storlek.js";
 import { dugerSomProduktbild } from "./kandidatbild.js";
 
 /**
@@ -71,9 +75,10 @@ export interface ReferenceRow {
  *   en Tradera-annons med en källarbild.
  * - Bara http(s)-adresser (miniatyrerna ligger hos gstatic), inga dubbletter, och storlek som duger som produktbild.
  */
-export function pickReferenceRows(rows: unknown, model: string, brand: string, productType: string | null, undertyp: Undertyp | null = null): ReferenceRow[] {
+export function pickReferenceRows(rows: unknown, model: string, brand: string, productType: string | null, undertyp: Undertyp | null = null, utforande: string | null = null, syskon: string[] = []): ReferenceRow[] {
   if (!Array.isArray(rows)) return [];
-  const m = ` ${norm(model)} `;
+  // Titeln nämner modellen, inte dess storlek: "Zyl Puff Ø70 cm" letar efter "Zyl Puff" (storlek.ts). Storleken avgör utförandegrinden (sitsar) och namnet på kortet, inte titeln.
+  const m = ` ${norm(basnamn(model))} `;
   if (m.trim() === "") return [];
   const b = norm(brand);
   const fam = typfamilj(productType);
@@ -89,15 +94,21 @@ export function pickReferenceRows(rows: unknown, model: string, brand: string, p
     const alt = typeof r?.alt === "string" ? r.alt : "";
     if (!/^https?:\/\//i.test(src) || seen.has(src)) return;
     if (!` ${norm(alt)} `.includes(m)) return;
-    if (fam && motsagerTyp(alt, fam)) return;
+    // Ett annat korts längre namn ("Stockholm Premium" för kortet "Stockholm") i titeln eller på sidan: raden visar syskonet.
+    if (namnerSyskon([alt, pageOf(r)], syskon)) return;
+    // Titeln utan märke, modell och sajt när kategorin läses: "Stockholm fåtölj | Soffadirekt" säger fåtölj, inte soffa (märket "Soffadirekt" innehåller "soffa"), se kategorigrind.ts.
+    const altKat = utanNamn(alt, [brand, model, sourceOf(r), pageOf(r)]);
+    if (fam && motsagerTyp(altKat, fam)) return;
     // Undertypen ("barstol"): en titel som uttryckligen säger den VANLIGA varianten ("NORDVIKEN matstol") är en annan möbel med samma namn.
     if (undertyp && motsagerUndertyp(alt, undertyp)) return;
+    // Utförandet (variantgrind.ts): titeln eller sidans adress ska säga kortets "3-sits", och ingen av dem något annat.
+    if (!utforandeGrind(fam, utforande, [alt, pageOf(r)], [brand, model]).ok) return;
     const w = Number(r?.w) || 0;
     const h = Number(r?.h) || 0;
     if (w > 0 && h > 0 && !dugerSomProduktbild(w, h)) return;
     // Titeln nämner inte märket ("Impulse Fåtölj | Folkhemmet"): då måste den åtminstone säga typen, annars är "Hugo" lika gärna ett annat märkes Hugo.
     const medMarke = !!b && ` ${norm(alt)} `.includes(` ${b} `);
-    if (b && fam && !medMarke && !bekraftarTyp(alt, fam)) return;
+    if (b && fam && !medMarke && !bekraftarTyp(altKat, fam)) return;
     // Sajt och sida känd (SerpApi): vem som visar bilden avgör. Utan dem (skalets rader) gäller bara reglerna ovan.
     const page = pageOf(r);
     const source = sourceOf(r);
@@ -121,11 +132,11 @@ export function pickReferenceRows(rows: unknown, model: string, brand: string, p
     let score = kallpoang;
     // Märket i titeln väger tyngst: "Quattro fåtölj" utan märke gav en orange vilstol av ett annat märke, medan Sits egna Quattro-sidor låg lägre i listan. Rader utan märke är reserv.
     if (medMarke) score += 10;
-    if (fam && bekraftarTyp(alt, fam)) score += 3;
+    if (fam && bekraftarTyp(altKat, fam)) score += 3;
     // Titeln säger undertypen ("NORDVIKEN barstol"): bästa tänkbara bevis före bildkontrollen, och en rad som bara säger "stol" ligger efter.
-    if (undertyp && undertypI(alt) === undertyp) score += 6;
+    if (undertyp && namnerUndertyp(alt, undertyp)) score += 6;
     // En titel som nämner flera typer ("Sofas, Armchairs and Corner Groups") är en kollektionssida: bilden kan vara vilken som helst av dem, så den som säger EN typ går före.
-    if (familjerI(alt).size > 1) score -= 3;
+    if (familjerI(altKat).size > 1) score -= 3;
     const marketplace = arMarknadsplats(alt) || (harKalla && MARKNADSPLATS.test(kalla));
     if (marketplace) score -= 20;
     scored.push({ src, score, order, marketplace });
@@ -136,8 +147,8 @@ export function pickReferenceRows(rows: unknown, model: string, brand: string, p
 }
 
 /** Samma urval som adresslista (för anropare som inte bryr sig om märkningen). */
-export function pickImageRows(rows: unknown, model: string, brand: string, productType: string | null, undertyp: Undertyp | null = null): string[] {
-  return pickReferenceRows(rows, model, brand, productType, undertyp).map((r) => r.src);
+export function pickImageRows(rows: unknown, model: string, brand: string, productType: string | null, undertyp: Undertyp | null = null, utforande: string | null = null, syskon: string[] = []): string[] {
+  return pickReferenceRows(rows, model, brand, productType, undertyp, utforande, syskon).map((r) => r.src);
 }
 
 /** Vad vi vet om en hämtad rad när bilden ska väljas. `typ`, `katalog` och `undertyp`: kontrollernas svar (true/false), eller null när kontrollen inte gick att göra. */
@@ -186,6 +197,7 @@ export async function valjReferensbild(bedomningar: Array<Promise<ReferenceCheck
  * okänd (null) och bara familjen gäller.
  */
 export function undertypForKandidat(answer: string, model: string, texts: Array<string | null | undefined>, sourceUrl?: string | null): Undertyp | null {
+  if (puffINamnet(model)) return "puff";
   const own: string[] = [];
   // Produktsidans adress räknas bara om modellens eget namn står i den: ett alternativ får ibland en annan modells sida som `sourceUrl` ("…/nordviken-barstol-…" för STEFAN), och den sidan säger inget om STEFAN.
   const flat = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "");

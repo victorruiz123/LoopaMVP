@@ -131,6 +131,13 @@ export interface ListingAttribute {
   key: string;
   label: string;
   value: string;
+  /**
+   * Vad raden ÄR — ett mått, ett material eller en annan uppgift — när servern avgjort det. Rader utan (äldre jobb, säljarens egna) klassas i
+   * klienten av samma regler (lib/attributeKinds.ts), så skärmen behöver aldrig gissa på etiketten själv.
+   */
+  kind?: "dimension" | "material" | "fact";
+  /** Kanonisk måttyp ("overall_width", "armrest_height") när `kind` är "dimension". */
+  type?: string;
   sourceUrl?: string | null;
   /**
    * Säljaren har skrivit in värdet själv.
@@ -175,6 +182,8 @@ export interface GeneratedListing {
     priceRangeMinSek: number | null;
     priceRangeMaxSek: number | null;
     rationale: string | null;
+    /** Sidan nypriset hämtats från — bara när den gäller just den här möbeln (server/src/kallkontroll.ts). */
+    retailPriceSourceUrl?: string | null;
   };
   listing: { title: string; description: string; conditionText: string };
   sources: ListingSource[];
@@ -255,6 +264,8 @@ export interface ModelCandidate {
   imageUrl?: string | null;
   /** Sidan bilden kom från, så påståendet går att kontrollera. */
   imageSource?: string | null;
+  /** AI-läget säger att modellen är utgången (true) eller aktuell (false). Visas när ingen bild finns. */
+  discontinued?: boolean | null;
 }
 
 /**

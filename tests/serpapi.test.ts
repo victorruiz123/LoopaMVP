@@ -24,7 +24,6 @@ const ctype = await import("../server/src/candidateType.js");
 const { http, serpApiSearch, SerpApiError } = await import("../server/src/serpapi/client.js");
 const session = await import("../server/src/serpapi/session.js");
 const aimode = await import("../server/src/serpapi/aimode.js");
-const { BILDBEGARAN } = await import("../server/src/serpapi/bildrader.js");
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 // Frågorna genereras ur appskalets main.js (scripts/loopa-app-prototype/, ett lokalt verktyg som inte ligger i repot). Finns filen, jämförs frågorna med den ord för ord; annars hoppas jämförelsen över
@@ -305,7 +304,7 @@ const dataUrl = `data:image/jpeg;base64,${Buffer.from("fake-jpeg-bytes").toStrin
 const images = () => calls.filter((c) => c.params.engine === "google_images");
 const ai = () => calls.filter((c) => c.params.engine === "google_ai_mode");
 
-test("identify + askSpecs: frågan har bildbegäran, bilden bara i första frågan, måttfrågan fortsätter med token, bildsökning bara när webben ber om den", async () => {
+test("identify + askSpecs: exakt skalets frågor, bilden bara i första frågan, uppföljningen fortsätter med token, bildsökningarna är skalets", async () => {
   onAi = (_p, n) =>
     n === 1
       ? aiBody(`${LONG}\n\n1. **Sits Impulse** – säkerhet 80 %, aktuell\n2. Sits Brandon – säkerhet 60 %\n3. Sits Stella – säkerhet 40 %, utgången\n4. Sits Quattro – säkerhet 30 %`, "tok1", [
@@ -320,10 +319,9 @@ test("identify + askSpecs: frågan har bildbegäran, bilden bara i första fråg
   assert.equal(session.getImage(s.imageName!)!.buf.toString(), "fake-jpeg-bytes");
 
   const idn = await aimode.identify(s, "Sits", "fåtölj");
-  assert.equal(ai().length, 1, "en enda fråga");
-  assert.equal(images().length, 0, "inga bildsökningar i förväg");
+  assert.equal(ai().length, 1, "fyra förslag: ingen fler-förslag-fråga");
   const p1 = ai()[0].params;
-  assert.equal(p1.q, `${prompts.PROMPT("Sits", "fåtölj")} ${BILDBEGARAN}`);
+  assert.equal(p1.q, prompts.PROMPT("Sits", "fåtölj"));
   assert.equal(p1.image_url, s.imageUrl);
   assert.equal(p1.subsequent_request_token, undefined);
   assert.equal(p1.continuable, "true");
@@ -334,15 +332,15 @@ test("identify + askSpecs: frågan har bildbegäran, bilden bara i första fråg
   assert.ok(idn.answer.includes("Källor som AI-läget anger:\n- Impulse Fåtölj | Folkhemmet"));
   assert.ok(idn.links.includes("https://folkhemmet.com/impulse-fatolj/"));
 
-  // Webben ber bara om bilder för kort som inte fick någon ur Googles bildrader: en sökning per sådan modell.
+  // Bildsökningarna startade redan under identify (som skalets prefetch): en per namngiven modell, med skalets sökord.
   const groups = await aimode.findImages(s, "Sits", [
     { model: "Impulse", productType: "fåtölj" },
     { model: "Brandon", productType: "fåtölj" },
   ]);
   assert.deepEqual(
     images().map((c) => c.params.q).sort(),
-    ["Sits Brandon fåtölj produktbild framifrån", "Sits Impulse fåtölj produktbild framifrån"],
-    "bara de efterfrågade modellerna; kedjans fråga har \"produktbild framifrån\" (2026-11-09)",
+    ["Sits Brandon fåtölj produktbild framifrån", "Sits Impulse fåtölj produktbild framifrån", "Sits Quattro fåtölj produktbild framifrån", "Sits Stella fåtölj produktbild framifrån"],
+    "fyra sökningar, inga dubbletter när webben frågar efter samma modeller; kedjans fråga har \"produktbild framifrån\" (2026-11-09)",
   );
   assert.equal(groups[0].model, "Impulse");
   assert.equal(groups[0].rows.length, 1);
@@ -362,19 +360,53 @@ test("identify + askSpecs: frågan har bildbegäran, bilden bara i första fråg
   // Allt som skickades är sparat för granskning, och loggen innehåller aldrig nyckeln.
   const dir = path.join(process.env.LOOPA_SERPAPI_LOG_DIR!, s.id);
   const filer = fs.readdirSync(dir);
-  assert.ok(filer.length >= 4);
+  assert.ok(filer.length >= 7);
   for (const f of filer) assert.ok(!fs.readFileSync(path.join(dir, f), "utf8").includes(KEY), `${f} innehåller nyckeln`);
 });
 
-test("färre än fyra förslag ger ingen ny fråga, och måttfrågan går ändå att ställa i samma samtal", async () => {
-  onAi = (_p, n) => (n === 1 ? aiBody(`${LONG}\n1. Sits Impulse – 80 %\n2. Sits Brandon – 60 %`, "tok1") : aiBody(`${LONG}\nVariant: vit\nNypris: 10 490 kr`, "tok2"));
+test("en enda fråga: AI-läget väljer själv sina förslag, och färre än fyra förslag ger ingen uppföljning (2026-12-12)", async () => {
+  onAi = (_p, n) =>
+    n === 1
+      ? aiBody(`${LONG}\n1. Sits Impulse – 80 %\n2. Sits Brandon – 60 %`, "tok1")
+      : aiBody(`${LONG}\n1. Sits Stella – 40 %\n2. Sits Quattro – 30 %`, "tok2");
   const { sid } = await aimode.prepare("anv-1", [dataUrl]);
   const s = session.getSession(sid, "anv-1")!;
   const idn = await aimode.identify(s, "Sits", "fåtölj");
-  assert.equal(ai().length, 1);
-  assert.deepEqual(prompts.proposalNames(idn.answer, "Sits"), ["Impulse", "Brandon"]);
-  await aimode.askSpecs(s, "Sits", "Impulse", "fåtölj");
-  assert.equal(ai()[1].params.subsequent_request_token, "tok1");
+  assert.equal(ai().length, 1, "ingen fråga om fler modeller, hur få förslag som kom");
+  assert.equal(ai()[0].params.q, prompts.PROMPT("Sits", "fåtölj"));
+  assert.ok(!idn.answer.includes("FLER FÖRSLAG"));
+  assert.deepEqual(prompts.proposalNames(idn.answer, "Sits"), ["Impulse", "Brandon"], "förslagen är de AI-läget gav, inga andra");
+});
+
+test("arEttOrdsNamn: ett namn som fortsätter med ett till namnord är inte ett ord, en möbeltyp eller en storlek efter det är det", () => {
+  const svar = "1. Sits Impulse Fåtölj – 80 %\n2. Zyl Puff Ø70 cm\n3. Stockholm Premium 3-sits\n4. Djursholm 3-sits\nBrandon Armchairs i grått";
+  assert.equal(aimode.arEttOrdsNamn(svar, "Impulse"), true, "'Fåtölj' är en möbeltyp");
+  assert.equal(aimode.arEttOrdsNamn(svar, "Zyl"), false);
+  assert.equal(aimode.arEttOrdsNamn(svar, "Stockholm"), false);
+  assert.equal(aimode.arEttOrdsNamn(svar, "Djursholm"), true, "'3-sits' är en storlek, inte ett namnord");
+  assert.equal(aimode.arEttOrdsNamn(svar, "Brandon"), true);
+});
+
+test("tre storlekar av samma modell är fyra förslag, ingen uppföljning, och EN bildsökning delas av storlekarna", async () => {
+  const svar = `${LONG}\nZyl Puff Ø70 cm\nStatus: Aktuell modell\nZyl Puff Ø50 cm\nStatus: Aktuell modell\nZyl Puff Ø90 cm\nStatus: Aktuell modell\nGrace Puff\nStatus: Utgången modell`;
+  onAi = () => aiBody(svar, "tok1");
+  const { sid } = await aimode.prepare("anv-1", [dataUrl]);
+  const s = session.getSession(sid, "anv-1")!;
+  await aimode.identify(s, "Bolia", null);
+  assert.equal(ai().length, 1, "namnläsningen ser bara första ordet, men det kostar ingen fråga längre");
+  assert.equal(images().length, 0, "ingen förhämtning på 'Zyl' och 'Grace': ord som bara är början på ett namn ('Zyl Puff', 'Grace Puff') ger en betald sökning som aldrig används");
+  const grupper = await aimode.findImages(s, "Bolia", [
+    { model: "Zyl Puff Ø70 cm", productType: null },
+    { model: "Zyl Puff Ø50 cm", productType: null },
+    { model: "Zyl Puff Ø90 cm", productType: null },
+    { model: "Grace Puff", productType: null },
+  ]);
+  assert.deepEqual(grupper.map((g) => g.model), ["Zyl Puff Ø70 cm", "Zyl Puff Ø50 cm", "Zyl Puff Ø90 cm", "Grace Puff"], "varje korts grupp bär kortets namn");
+  const q = images().map((c) => String(c.params.q));
+  assert.equal(q.length, 2, `två sökningar: en för alla tre storlekarna och en för Grace Puff: ${q.join(" | ")}`);
+  assert.equal(q.filter((t) => /Zyl Puff/.test(t)).length, 1, `en sökning för alla tre storlekarna: ${q.join(" | ")}`);
+  assert.ok(q.every((t) => !/Ø|cm/.test(t)), "sökfrågan har modellen, inte storleken");
+  assert.ok(q.some((t) => /Grace Puff/.test(t)));
 });
 
 test("måttfrågan: två försök när AI-läget inte svarar, samma token båda gångerna", async () => {
@@ -478,8 +510,7 @@ test("dagstaket stoppar sökningarna innan de går iväg", async () => {
   onAi = () => aiBody(`${LONG}\n1. A1 – 80 %\n2. B2 – 60 %\n3. C3 – 40 %\n4. D4 – 30 %`, "tok1");
   const { sid } = await aimode.prepare("anv-1", [dataUrl]);
   const s = session.getSession(sid, "anv-1")!;
-  await aimode.identify(s, "Sits", "fåtölj"); // 1 fråga; av två bildsökningar får bara EN plats, den andra ger tomma rader
-  await aimode.findImages(s, "Sits", [{ model: "A1", productType: "fåtölj" }, { model: "B2", productType: "fåtölj" }]);
+  await aimode.identify(s, "Sits", "fåtölj"); // 1 fråga + 4 bildsökningar i förväg: bara EN till får plats, resten ger tomma rader
   assert.equal(calls.length, 2, "taket 2: frågan och en bildsökning");
   await assert.rejects(() => aimode.askSpecs(s, "Sits", "Impulse", "fåtölj"), /måttfrågan gav inget svar/);
   assert.equal(calls.length, 2, "ingen sökning gick iväg över taket");
@@ -579,4 +610,20 @@ test("bildkontrollen försöker flera gånger: en tunnel som tappar kontakten en
     assert.equal(n, 5, "fem försök, sedan ges det upp");
     assert.equal(session.getImage(namn), null, "bilden ligger inte kvar på en adress ingen når");
   });
+});
+
+test("lankarUrSida: bara ankare vars text står i svaret, och Googles omdirigering packas upp (SerpApis tolkade svar bär länktexten men ingen adress)", () => {
+  const svar = "1. Portofino\n- Länk: Portofino 3-sitssoffa Beige på SoffaDirekt\n- Länk: Vaxholm 3-sits på SoffaDirekt";
+  const html = [
+    `<a href="/url?sa=i&amp;url=https://www.soffadirekt.se/sv/artiklar/portofino-3-sitssoffa-beige.html&amp;ved=abc">Portofino 3-sitssoffa Beige p&#229; SoffaDirekt<!--TgQPHd|||["<a>"]--></a>`,
+    `<a class="x" href="https://www.soffadirekt.se/sv/artiklar/vaxholm-3-sits.html#pris"><span>Vaxholm 3-sits</span> på SoffaDirekt</a>`,
+    `<a href="https://www.soffadirekt.se/sv/kundtjanst.html">Kundtjänst och reklamationer</a>`,
+    `<a href="https://www.google.com/preferences">Portofino 3-sitssoffa</a>`,
+  ].join("");
+  assert.deepEqual(render.lankarUrSida(html, svar), ["https://www.soffadirekt.se/sv/artiklar/portofino-3-sitssoffa-beige.html", "https://www.soffadirekt.se/sv/artiklar/vaxholm-3-sits.html"]);
+});
+
+test("proposalNames: raden \"Varför den matchar:\" är ingen femte modell (fältfallet 2026-12-11)", () => {
+  const svar = ["1. Portofino 3-sitssoffa", "Varför den matchar: samma proportioner.", "Länk: Portofino hos SoffaDirekt", "2. Djursholm 3-sitssoffa", "Varför den matchar: slanka armstöd.", "Länk: Djursholm hos SoffaDirekt"].join("\n");
+  assert.deepEqual(prompts.proposalNames(svar, "SoffaDirekt"), ["Portofino", "Djursholm"]);
 });

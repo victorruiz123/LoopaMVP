@@ -672,37 +672,6 @@ body {
   .hem-flik { padding: 7px 13px; }
 }
 
-/* ---- språkknappen: SV | EN (components/SprakKnapp) ----
-   Samma pillerform som flikarna bredvid, men mindre och dämpad: den ska gå att hitta, inte tävla
-   med "Sälj". På smala skärmar fyller ordmärket, flikarna och profilbrickan redan raden (335 av
-   343px på en 375px telefon), så där får knappen en egen smal rad överst, högerställd. Startsidan
-   väljer placering i JS efter sitt visningsläge; Om oss och Tjäna ritar två exemplar och låter
-   bredden nedan avgöra vilket som syns. */
-.sprak-knapp {
-  display: inline-flex; gap: 2px; padding: 3px; flex-shrink: 0;
-  border-radius: 999px; background: var(--surface); border: 1px solid var(--border);
-}
-.sprak-knapp-val {
-  min-width: 36px; padding: 6px 10px; border: none; border-radius: 999px;
-  background: none; color: var(--muted); font-family: inherit;
-  font-size: 12px; font-weight: 700; letter-spacing: 0.04em; line-height: 1; cursor: pointer;
-  transition: background var(--t) var(--ease-ui), color var(--t) var(--ease-ui);
-}
-.sprak-knapp-val:hover { color: var(--ink); background: var(--field); }
-.sprak-knapp-val:focus-visible { outline: none; box-shadow: var(--focus); }
-.sprak-knapp-aktiv, .sprak-knapp-aktiv:hover { background: var(--ink); color: var(--bg); }
-.sprak-knapp-ovanfor { display: none; }
-@media (max-width: 639px) {
-  .sprak-knapp-rad { display: none; }
-  .sprak-knapp-ovanfor { display: inline-flex; }
-}
-/* Raden som bär knappen på smala skärmar. Tom — och därmed utan höjd — på breda. */
-.sprak-rad { display: flex; justify-content: flex-end; }
-@media (max-width: 639px) {
-  .sprak-rad { margin-bottom: 10px; }
-}
-
-
 /* ---- heron ---- */
 .home-hero { margin-bottom: 34px; }
 .home-rubrik {
@@ -729,7 +698,7 @@ body {
 .home-wordmark-ord { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-weight: 900; font-size: 19px; letter-spacing: -0.01em; line-height: 1; color: var(--ink); white-space: nowrap; transform: translateY(2px); }
 /* Telefonen: loggan och profilen på första raden, flikarna på en egen rad under — annars ryms
    inte "loopa × partner" bredvid flikarna i mitten. */
-@media (max-width: 899px) {
+@media (max-width: 949px) {
   .home-bar-partner { flex-wrap: wrap; row-gap: 16px; }
   .home-bar-partner > .hem-flikar { position: static; transform: none; order: 3; flex: 1 0 100%; justify-content: center; }
   .home-bar-partner > .hem-flikar .hem-flik { flex: 1; display: flex; justify-content: center; }
@@ -2650,6 +2619,14 @@ html:not([data-view="desktop"]) body:has(.hur-overlay) { background: #1e1d1b; }
 .candidate-photo-empty.is-searching {
   background-size: 240% 100%; animation: price-shimmer 1.4s var(--ease-ui) infinite;
 }
+/* Ingen bild gick att hämta: platshållaren är kvar i bildens storlek, med ett kort besked i stället för en tom ruta. */
+.candidate-photo-none { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 12px; }
+/* "Utgången modell": en liten etikett över beskedet, så att det syns VARFÖR bilden saknas. */
+.candidate-photo-badge {
+  display: inline-block; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--ink-soft); font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.01em;
+}
+.candidate-photo-note { color: var(--muted); font-size: var(--fs-sm); line-height: 1.35; text-align: center; text-wrap: balance; }
 .manual-model-link { align-self: center; margin-top: 4px; }
 /* Frågan och dess två svar på en rad: "Ingen av dem?" är inte en knapp, de andra två är det. Raden
    får bryta på smala skärmar hellre än att knapptexterna trängs ihop. */

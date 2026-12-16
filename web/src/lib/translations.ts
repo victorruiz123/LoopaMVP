@@ -3,6 +3,7 @@ import { FLOW } from "./translations/flow";
 import { LISTING } from "./translations/listing";
 import { LEGAL } from "./translations/legal";
 import { PHOTO_GUIDE } from "./translations/photoGuide";
+import { HOME } from "./translations/home";
 
 /**
  * Ordlistan: svensk mening in, engelsk och fransk ut.
@@ -23,4 +24,5 @@ export const TRANSLATIONS: Record<string, Translation> = {
   ...LISTING,
   ...LEGAL,
   ...PHOTO_GUIDE,
+  ...HOME,
 };

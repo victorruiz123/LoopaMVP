@@ -669,6 +669,47 @@ on fallback if that fails — no backoff chains. **Google enforces a hard 10s mi
 Gemini responses are cached on disk by (model, resolution, prompt, image bytes) hash
 (`server/data/cache/`) — re-running the same images never re-spends tokens.
 
+## Skicktestet: bildguiden och skickbedömningen, och inget annat
+
+`web/skicktest.html` är en testsida för att prova hur det är att ladda upp bilder, och hur besiktningen
+blir på dem — utan märkesval, modellsökning, mått eller pris. Den är en egen HTML-ingång (som
+`annons.html`) och ingår inte i produktionsbygget.
+
+```bash
+npm run server:dev       # port 8799, med Gemini-nyckel som vanligt
+npm run web:dev:http     # http://localhost:5190/skicktest.html — kameran fungerar på localhost
+```
+
+På telefonen: `npm run web:dev` (https med LAN-certifikat, se `web/scripts/make-dev-cert.sh`) och öppna
+`https://<datorns-IP>:5190/skicktest.html`. Kameran kräver https eller localhost; över vanlig http
+erbjuder guiden uppladdning i stället.
+
+Flödet: startsida → introt "Så tar du bra bilder" → sju steg (omslag, framifrån, vänster, baksida,
+höger, ovanifrån, närbild — varje steg går att fota, ladda upp eller hoppa över) → granskning där
+**minst fem bilder** krävs och fler kan läggas till (upp till tio) → besiktning → den vanliga
+godkänn/avvisa-skärmen (`ResultScreen` med `skickTest`). Den lilla brickan uppe till höger visar jobb-id,
+tider och en logg över vad som hände i guiden.
+
+`skicktest.html?job=<jobb-id>` öppnar resultatet för en redan körd analys, utan att betala för en ny
+(samma webbläsare som körde den — jobbet ägs av gästen eller kontot). Jobb-id:t står på brickan.
+
+**Bilderna i godkänn/avvisa kräver bildkakan.** Bildvägarna (`/api/jobs/…/images/…`) sätts som `src` på
+`<img>`, som inte kan bära ett Authorization-huvud, så servern godtar en signerad kaka (`loopa_media`) och svarar
+401 utan den. Appen hämtar den med `ensureMediaSession()` vid start; en sida som ligger utanför `App`, som den
+här, måste göra det själv — annars visas skadekorten utan en enda bild. Misslyckas anropet visas en varning på
+brickan.
+
+**Att bara skicket körs är en garanti från servern.** `conditionOnly` i `POST /api/jobs` ger ett jobb
+utan identitet (märke och modell ignoreras), med identifiering, mått och pris avbrutna (inte väntande),
+utan omslagsurklipp, och där en rättelse räknar om betyget men aldrig anropar prismotorn. Jobbet är
+privat (inte i Butik, inget publikt kort, inte i säljarens egen lista; adminlistan visar det, eftersom det
+kostar riktiga anrop) och rättelserna loggas inte i träningsdatan
+(`data/rattelser.ts`). Det kostar ändå en vanlig skickbedömning i Gemini-anrop. Se
+`tests/skicktest.test.ts`.
+
+Bildguidens regler (stegen, minimum, ordningen bilderna skickas i) står i `web/src/lib/photoGuide.ts` och
+prövas i `tests/photoGuide.test.ts`; skärmen är `web/src/components/PhotoCaptureFlow.tsx`.
+
 ## Kör en egen video lokalt
 
 Startsidan → **Ladda upp en videofil** tar en färdig film och kör den genom exakt samma

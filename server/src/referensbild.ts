@@ -8,6 +8,7 @@
  *      (JSON-LD Product.image, og:image, twitter:image) hämtas, och ett jämförande AI-val tar den bästa.
  *   C  Googles bildsök via SerpApi ("märke modell typ produktbild framifrån"), bara för modeller A inte klarade (appen söker bara dem). Regler först (externalImages.pickReferenceRows: märket i titel/adress,
  *      ingen prisjämförare, inget andrahandsfoto), därefter samma jämförande val bland högst fem. Körs i identify.applyExternalImages.
+ *   KATEGORI  Alla steg går genom valjBland, där kategorigrinden (kategorigrind.ts) kontrollerar att bilden visar rätt SORTS möbel: text först, sedan ett fristående bildomdöme av vinnaren. Märke och modell är inte nog (2026-12-09: en fåtölj på en soffas kort).
  *   B  Gemini med Googles webbsök (~0,3 kr per modell: sökavgiften dominerar) SIST, bara för det som fortfarande saknar bild när appen skickat sin slutgiltiga lista. Tas bara emot om märket OCH modellen står
  *      i bildens eller sidans ADRESS (inte i brödtext: "sits" är också svenska för "seat"), och bilden klarar valet.
  *
@@ -22,8 +23,13 @@ import sharp from "sharp";
 import { allowanceFor, withCostScope } from "./cost/jobCost.js";
 import { callGeminiStructured } from "./gemini.js";
 import { getJob, getJobSync, jobDir } from "./jobStore.js";
-import { kandidatbilderDir, lokalKandidatbild } from "./kandidatbild.js";
-import { motsagerTyp, motsagerUndertyp, typfamilj, type Typfamilj, type Undertyp } from "./candidateType.js";
+import { kandidatbilderDir, lokalKandidatbild, lokalOriginalbild } from "./kandidatbild.js";
+import { kategoribeskrivning, motsagerTyp, motsagerUndertyp, typfamilj, undertypFamilj, type Typfamilj, type Undertyp } from "./candidateType.js";
+import { filnamnUr, grindBild, grindPa, kravFran, kravUrCtx, loggaAvvisad, textDom, utanNamn } from "./kategorigrind.js";
+import { utforandeGrind } from "./variantgrind.js";
+import { namnerSyskon } from "./forslag.js";
+import { basnamn, delaStorlek } from "./storlek.js";
+import { cmTal } from "./forslagskallor.js";
 import { runInteraction } from "./research/geminiInteractions.js";
 
 const log = (...a: unknown[]) => console.log("[referens]", ...a);
@@ -40,22 +46,39 @@ export interface RefKandidat {
   sourceUrl?: string | null;
   /** Vad AI-läget skrev om just den här modellen (status, motivering). Bildvalet behöver det för att skilja två möbler som heter lika. Se beskrivningUr. */
   beskrivning?: string | null;
+  /** Utförandet bilden måste visa ("3-sits"), se variantgrind.ts. Null när inget är känt. */
+  utforande?: string | null;
+  /** Andra korts LÄNGRE namn som innehåller detta ("Stockholm Premium" för "Stockholm"): en källa som nämner dem handlar om syskonet och duger inte (forslag.ts, langreSyskon). */
+  syskon?: string[];
+  /** Källsidorna AI-läget angav för just det här förslaget: de får sakna modellnamnet i adressen och prövas på sidans rubrik (lankbilder.ts). */
+  citerade?: string[];
 }
 
 /** Ett val: den lokala miniatyren (`/api/kandidatbild/<sha1>.jpg`) och var den kom ifrån. */
 export interface RefTraff {
   url: string;
   source: string;
-  steg: "A" | "C" | "B";
+  /** A = produktsida, M = annons på en marknadsplats eller auktionssajt (lankbilder.ts), C = Googles bildsök, B = Gemini med webbsök. */
+  steg: "A" | "M" | "C" | "B";
+  /** Bilden kommer från sidan för en ANNAN storlek av samma modell: den får visas, men sidan får inte stå som kortets källa. */
+  delad?: boolean;
 }
 
 const norm = (s: string): string => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 const ord = (s: string): string => ` ${norm(s)} `;
+/** Procentkodningen ur en adress ("%C3%B6" → "ö"); en trasig kodning lämnar texten som den är. */
+export const avkodad = (s: string): string => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
 
 const TYPORD: Record<Typfamilj, string> = { fatolj: "fåtölj", soffa: "soffa", stol: "stol", bord: "bord", sang: "säng" };
 /** Typens svenska ord för frågorna: undertypen först ("barstol"), annars familjen. */
 export function typOrd(c: { productType?: string | null; undertyp?: Undertyp | null }): string {
-  if (c.undertyp === "barstol") return "barstol";
+  if (c.undertyp) return c.undertyp;
   const fam = typfamilj(c.productType);
   return fam ? TYPORD[fam] : "möbel";
 }
@@ -72,15 +95,44 @@ export interface ValjKandidat {
   kalla?: string;
 }
 /**
- * Det bildvalet vet om möbeln. `beskrivning` är AI-lägets egna ord om just den här modellen och `jobId` pekar ut säljarens foto (omslaget): tillsammans är de det som skiljer en modern PREBEN
- * (stoppad sits, stålunderrede) från den äldre pinnstolen med samma namn (2026-11-12: den gamla pinnstolen valdes och sparades i registret).
+ * Vad valet får veta om möbeln. `marknad`: bilderna kommer ur en annons på en marknadsplats eller auktionssajt (lankbilder.ts, steg M) och inte ur en produktkatalog — då duger ett vanligt foto
+ * av hela möbeln, men samma krav på att det är RÄTT sorts möbel och att den syns tydligt.
+ *
+ * `beskrivning` är AI-lägets egna ord om just den här modellen och `jobId` pekar ut säljarens foto (omslaget): tillsammans är de det som skiljer en modern PREBEN (stoppad sits, stålunderrede)
+ * från den äldre pinnstolen med samma namn (2026-11-12: den gamla pinnstolen valdes och sparades i registret).
  */
 export interface ValjCtx {
   brand: string;
   model: string;
   ord: string;
+  /** Kategorin bilden SKA visa (kategorigrind.ts). Utelämnad/null när den är okänd: då finns inget att kontrollera mot. */
+  fam?: Typfamilj | null;
+  /** Undertypen ("barstol") när kandidaten har en: en matstol är fel bild åt en barstol. */
+  undertyp?: Undertyp | null;
+  marknad?: boolean;
+  /** Utförandet ("3-sits") bildens källa måste bekräfta (variantgrind.ts). */
+  utforande?: string | null;
+  /** Längre namn på andra kort som innehåller detta; en källa som nämner dem avvisas (forslag.ts). */
+  syskon?: string[];
   beskrivning?: string | null;
   jobId?: string | null;
+}
+
+/** Det valet och kategorigrinden behöver veta om en kandidat. Ett ställe, så att ingen väg till valet glömmer kategorin. */
+export function valjCtx(c: Pick<RefKandidat, "brand" | "model" | "productType" | "undertyp" | "utforande" | "syskon" | "beskrivning">, extra: { marknad?: boolean; jobId?: string | null } = {}): ValjCtx {
+  const krav = kravFran(c);
+  return {
+    brand: c.brand,
+    model: c.model,
+    ord: typOrd(c),
+    fam: krav.fam,
+    undertyp: krav.undertyp,
+    ...(c.utforande ? { utforande: c.utforande } : {}),
+    ...(c.syskon?.length ? { syskon: c.syskon } : {}),
+    ...(extra.marknad ? { marknad: true } : {}),
+    ...(c.beskrivning ? { beskrivning: c.beskrivning } : {}),
+    ...(extra.jobId ? { jobId: extra.jobId } : {}),
+  };
 }
 /** Ger indexet (0-baserat) på den bästa bilden, eller null när ingen duger. */
 export type Bildvaljare = (ctx: ValjCtx, kandidater: ValjKandidat[]) => Promise<number | null>;
@@ -97,6 +149,51 @@ export type Sokare = (c: RefKandidat, jobId: string, maxSok: number) => Promise<
 // --- Det jämförande valet ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 /**
+ * Instruktionen till det jämförande valet. Ren funktion (så att texten kan prövas utan anrop). `marknad`: bilderna kommer ur annonser och inte ur en katalog, se ValjCtx.
+ */
+const BESTAMD: Record<Typfamilj, string> = { fatolj: "en fåtölj", soffa: "en soffa", stol: "en stol", bord: "ett bord", sang: "en säng" };
+
+export function valjSystemPrompt(ctx: ValjCtx, harFoto = false): string {
+  // Diameter och mått syns inte säkert på en produktbild och är oviktiga för att KÄNNA IGEN modellen: en annan storleks bild av samma modell duger. Antal sitsar står kvar (det syns).
+  const delat = delaStorlek(ctx.model);
+  const utanMatt = [delat.bas, ...delat.storlek.filter((s) => cmTal(s).length === 0)].join(" ");
+  const annanStorlek = utanMatt !== ctx.model;
+  const fam = ctx.fam ?? (ctx.undertyp ? undertypFamilj(ctx.undertyp) : null);
+  // Förbudslistan är de ANDRA kategorierna. Förut var den fast ("inte en soffa, ett bord …") och nämnde den egna kategorin: "en soffa (inte en soffa, ett bord …)" åt en soffa.
+  const andra = fam ? (Object.keys(BESTAMD) as Typfamilj[]).filter((f) => f !== fam).map((f) => BESTAMD[f]) : ["en soffa", "ett bord"];
+  // Kategorin är det viktigaste och står först. Samma märke och modellnamn säljs i flera kategorier (Soffadirekt Stockholm finns som både soffa och fåtölj), och titeln eller sajten nämner modellen oavsett vad bilden visar.
+  const kategori = fam
+    ? `KATEGORIN ÄR DET VIKTIGASTE. Samma märke och modellnamn säljs ofta i flera kategorier (en soffa och en fåtölj med samma namn, en matstol och en barstol), och en butiks sida eller en bildtitel kan nämna modellen även när bilden visar en annan kategori i serien. ` +
+      `Bildens huvudmotiv ska vara ${kategoribeskrivning(fam, ctx.undertyp ?? null)}. Visar en bild ${andra.slice(0, -1).join(", ")} eller ${andra.at(-1)} som huvudmotiv är den FEL — hur väl märket och modellen än stämmer och vad titeln än säger. Hellre svar 0 än en bild på fel kategori. `
+    : "";
+  // SAMMA NAMN, TVÅ MÖBLER (2026-11-12): finns ett facit (säljarens foto, annars AI-lägets beskrivning) ska konstruktionen stämma med det.
+  const beskr = (ctx.beskrivning ?? "").trim();
+  const facit = harFoto ? "säljarens foto" : beskr ? "beskrivningen" : "";
+  // Bilderna ur en annons på en marknadsplats eller auktionssajt: modellen finns inte längre i katalog, och annonsens foto är det som finns. Det får vara ett vanligt foto — men inte vilket som helst.
+  const utanfor = ctx.marknad
+    ? `bilderna kommer ur annonser på en marknadsplats eller auktionssajt, så ett vanligt foto i ett hem eller på en neutral bakgrund duger, men bara om möbeln fyller bilden och syns tydligt i sin helhet; ` +
+      `inte en närbild eller detalj, en bild där möbeln är liten eller skymd, en ritning eller en bild med flera olika möbler eller mest annat (människor, rum, föremål).`
+    : `inte en närbild, en miljöbild där möbeln är liten, en ritning, en begagnatannons eller en bild med flera olika möbler.`;
+  const typOchMarke =
+    `(1) en ${ctx.ord} (inte ${andra.join(", ")}, ett tillbehör som en kudde eller klädsel, eller en detalj), av märket ${ctx.brand} och modellen ${utanMatt} — titeln och sajten är ledtrådar, ` +
+    `ett annat märkes namn i titeln betyder fel bild; `;
+  const hela = `HELA möbeln syns, helst framifrån eller snett framifrån mot ren eller neutral bakgrund, skarp och tydlig; `;
+  return (
+    `Du väljer referensbilden till ett modellkort i en app där en säljare ska känna igen sin möbel. Möbeln är ${ctx.brand} ${utanMatt}, en ${ctx.ord}. ${annanStorlek ? "Diametern och måtten spelar INGEN roll: en bild av en annan storlek av samma modell duger. " : ""}${kategori}` +
+    (beskr ? `Så här beskrivs just den modellen (ur en sökning på den): "${beskr}". ` : "") +
+    (harFoto
+      ? `Den FÖRSTA bilden är säljarens egen möbel och är inget val: den visar vilken konstruktion det är. Bilderna efter den är kandidaterna, numrerade Bild 1, Bild 2 … i listans ordning. `
+      : `Bilderna är numrerade i samma ordning som listan. `) +
+    (facit
+      ? `SAMMA NAMN KAN HA ANVÄNTS PÅ TVÅ HELT OLIKA MÖBLER, en äldre och en nyare (till exempel en pinnstol i trä och en stoppad stol med metallunderrede). Välj den bild som visar SAMMA MÖBEL som ${facit}: ` +
+        typOchMarke +
+        `(2) samma KONSTRUKTION som ${facit}: klädd eller oklädd sits och rygg, material, ryggens form och benens eller underredets form. Färg och tyg spelar INGEN roll, men konstruktionen måste stämma: en trästol med spjälrygg är inte samma möbel som en stoppad stol, även om de heter lika; ` +
+        `(3) ${hela}${utanfor} Svara 0 om ingen bild visar samma konstruktion. Hellre ingen bild än fel möbel.`
+      : `Välj den bild som BÄST visar just den möbeln: ` + typOchMarke + `(2) ${hela}(3) ${utanfor} Färg, tyg och utförande spelar INGEN roll. Svara 0 om ingen bild duger.`)
+  );
+}
+
+/**
  * ETT anrop med alla kandidater (mätt 2026-11-09: ~1 500 tokens, ≈0,02 kr per modell) i stället för en ja/nej-fråga per bild (24 anrop vid fyra förslag). Ett jämförande val är stabilare än absoluta
  * omdömen: det väljer den rena framifrån-bilden där en sådan finns, och svarar 0 när ingen duger. Det kan INTE avgöra märket ur pixlarna (det litar på prompten) — märket är reglernas jobb, före valet.
  *
@@ -106,18 +203,7 @@ export type Sokare = (c: RefKandidat, jobId: string, maxSok: number) => Promise<
  */
 export function byggValjPrompt(ctx: ValjCtx, kandidater: ValjKandidat[], harFoto: boolean): { system: string; user: string } {
   const lista = kandidater.map((k, i) => `Bild ${i + 1}: "${k.titel.slice(0, 90)}"${k.kalla ? ` (sajt: ${k.kalla})` : ""}`).join("\n");
-  const beskr = (ctx.beskrivning ?? "").trim();
-  const facit = harFoto ? "säljarens foto" : beskr ? "beskrivningen" : "";
-  const system =
-    `Du väljer referensbilden till ett modellkort i en app där en säljare ska känna igen sin möbel. Möbeln är ${ctx.brand} ${ctx.model}, en ${ctx.ord}. ` +
-    (beskr ? `Så här beskrivs just den modellen (ur en sökning på den): "${beskr}". ` : "") +
-    (harFoto ? `Den FÖRSTA bilden är säljarens egen möbel och är inget val: den visar vilken konstruktion det är. Bilderna efter den är kandidaterna, numrerade Bild 1, Bild 2 … i listans ordning. ` : `Bilderna är numrerade i samma ordning som listan. `) +
-    `SAMMA NAMN KAN HA ANVÄNTS PÅ TVÅ HELT OLIKA MÖBLER, en äldre och en nyare (till exempel en pinnstol i trä och en stoppad stol med metallunderrede). Välj den bild som visar SAMMA MÖBEL${facit ? ` som ${facit}` : ""}: ` +
-    `(1) en ${ctx.ord} av märket ${ctx.brand} och modellen ${ctx.model} — titeln och sajten är ledtrådar, men ett annat märkes namn i titeln betyder fel bild; ` +
-    `(2) samma KONSTRUKTION${facit ? ` som ${facit}` : ""}: klädd eller oklädd sits och rygg, material, ryggens form och benens eller underredets form. Färg och tyg spelar INGEN roll, men konstruktionen måste stämma: en trästol med spjälrygg är inte samma möbel som en stoppad stol, även om de heter lika; ` +
-    `(3) HELA möbeln syns, helst framifrån eller snett framifrån mot ren eller neutral bakgrund, skarp och tydlig; inte en närbild, en miljöbild där möbeln är liten, en ritning eller en bild med flera olika möbler. ` +
-    `Svara 0 om ingen bild visar samma konstruktion. Hellre ingen bild än fel möbel.`;
-  return { system, user: `${lista}\nVilken bild är bäst? Svara med bildens nummer (Bild 1 = 1 …), eller 0.` };
+  return { system: valjSystemPrompt(ctx, harFoto), user: `${lista}\nVilken bild är bäst? Svara med bildens nummer (Bild 1 = 1 …), eller 0.` };
 }
 
 const standardVaeljare: Bildvaljare = async (ctx, kandidater) => {
@@ -238,9 +324,9 @@ export function beskrivningUr(svar: string, model: string): { beskrivning: strin
  * Registrets nyckeldel för appens bilder: "g:" + undertyp eller typ, och därefter modellens GENERATION när svaret anger en (artikelnummer eller årtionde). Utan den delade två möbler med samma
  * namn en bild: den äldre PREBEN-pinnstolen sparades och återanvändes för den moderna stolen (2026-11-12). Saknar svaret både artikelnummer och årtionde blir nyckeln som förut.
  */
-export function registerTyp(c: { undertyp?: Undertyp | null; productType?: string | null; model: string }, svar: string): string {
+export function registerTyp(c: { undertyp?: Undertyp | null; productType?: string | null; model: string; utforande?: string | null }, svar: string): string {
   const gen = beskrivningUr(svar, c.model).generation;
-  return `g:${c.undertyp ?? typfamilj(c.productType ?? null) ?? ""}${gen ? `:${gen}` : ""}`;
+  return `g:${c.undertyp ?? typfamilj(c.productType ?? null) ?? ""}${c.utforande ? `:${c.utforande}` : ""}${gen ? `:${gen}` : ""}`;
 }
 
 /** Hur många bilder som går till det jämförande valet (efter att dubbletter tagits bort). Förut fem; rätt PREBEN-bild låg på plats nio. */
@@ -277,26 +363,84 @@ export function settBildvaljare(fn: Bildvaljare | null): void {
   bildvaljare = fn ?? standardVaeljare;
 }
 
-/** Laddar ner kandidaterna (parallellt), låter valet avgöra och ger den lokala adressen på vinnaren, eller null. */
+/**
+ * Laddar ner kandidaterna (parallellt), låter valet avgöra, och släpper bara igenom vinnaren om KATEGORIGRINDEN godkänner den (kategorigrind.ts). Ger den lokala adressen på vinnaren, eller null.
+ *
+ *   1. Före nedladdningen: en bild vars egen text (filnamn, titel) entydigt säger en annan kategori sorteras bort utan att hämtas.
+ *   2. Valet (ett jämförande anrop) väljer bland resten.
+ *   3. Vinnaren granskas av ett FRISTÅENDE bildomdöme om huvudmotivet, jämfört i kod med kandidatens kategori. Faller den ut tas den bort och valet görs om bland de kvar (högst tre varv).
+ * Alla steg (A, M, C, B) går genom den här funktionen, så kategorin kontrolleras på ett och samma ställe. `index` pekar in i `kallor` som anroparen skickade.
+ */
 export async function valjBland(
   ctx: ValjCtx,
-  kallor: Array<{ src: string; titel: string; kalla?: string; referer?: string | null }>,
+  /** `bred`: möbeln är naturligt bred (soffa, bord, säng) — bilden prövas som ett original (vitt utfyllt till 4:3, bredd/höjd upp till 2,6) i stället för mot bannerspärren (1,75), som fällde en vanlig tresitssoffa på 1200×647. */
+  /** `bevis`: allt källan säger om sig själv utöver titeln (sidans rubriker och adress). Variantgrinden läser det, tillsammans med titeln, filnamnet och referer. */
+  kallor: Array<{ src: string; titel: string; kalla?: string; referer?: string | null; bred?: boolean; bevis?: Array<string | null | undefined> }>,
 ): Promise<{ lokal: string; index: number } | null> {
-  const lokala = await Promise.all(kallor.map((k) => lokalKandidatbild(k.src, k.referer ?? null).catch(() => null)));
+  const krav = kravUrCtx(ctx);
+  // Bildens egna ord. Annonsernas titlar bär kategorirader ("Möbler - Fåtölj") som inte säger vad annonsen gäller, så de räknas inte som bevis i marknadsläget.
+  const texter = (k: { src: string; titel: string }): string[] => [filnamnUr(k.src), ...(ctx.marknad ? [] : [k.titel])];
+  // Sajtens namn ("… | Soffadirekt") räknas inte som bevis om kategori, se Kategorikrav.
+  const sajt = (k: { src: string; kalla?: string; referer?: string | null }): Array<string | null | undefined> => [k.kalla, k.referer, k.src];
+  if (!krav.fam) log(`${ctx.model}: kategorin är okänd — ingen kategorikontroll av bilderna`);
+  const textfel = kallor.map((k) => {
+    if (!krav.fam || !grindPa() || textDom(krav, texter(k), sajt(k)) !== "fel") return false;
+    loggaAvvisad(ctx.model, k.src.slice(0, 70), `texten (filnamn eller titel) säger en annan kategori än ${ctx.ord}`);
+    return true;
+  });
+  // UTFÖRANDET (variantgrind.ts), före nedladdningen: en bild vars källa säger "4-sits", eller inte säger "3-sits" när det krävs, når aldrig valet. Bilden själv kan inte avgöra det.
+  const variantfel = kallor.map((k, i) => {
+    if (textfel[i]) return false;
+    const bevisTexter = [filnamnUr(k.src), k.titel, k.referer, ...(k.bevis ?? [])];
+    // SYSKONET: ett annat korts längre namn ("Stockholm Premium" när kortet är "Stockholm") i titeln, adressen eller filnamnet gör källan till syskonets, inte kortets.
+    const syskon = namnerSyskon(bevisTexter, ctx.syskon ?? []);
+    if (syskon) {
+      loggaAvvisad(ctx.model, k.src.slice(0, 70), `källan nämner ${syskon}, ett annat förslag vars namn innehåller ${ctx.model}`);
+      return true;
+    }
+    const v = utforandeGrind(krav.fam, ctx.utforande, bevisTexter, [ctx.brand, ctx.model]);
+    if (!v.ok) loggaAvvisad(ctx.model, k.src.slice(0, 70), v.skal);
+    return !v.ok;
+  });
+  const lokala = await Promise.all(
+    kallor.map((k, i) => (textfel[i] || variantfel[i] ? Promise.resolve(null) : (k.bred ? lokalOriginalbild(k.src, k.referer ?? null) : lokalKandidatbild(k.src, k.referer ?? null)).catch(() => null))),
+  );
   const pool: Array<{ lokal: string; index: number; v: ValjKandidat }> = [];
   lokala.forEach((l, i) => {
     if (l && !pool.some((p) => p.lokal === l)) pool.push({ lokal: l, index: i, v: { lokal: l, titel: kallor[i].titel, kalla: kallor[i].kalla } });
   });
-  log(`${ctx.model}: ${kallor.length} kandidater, ${pool.length} gick att hämta${pool.length < kallor.length ? ` (föll: ${kallor.filter((_, i) => !lokala[i]).map((k) => k.src.slice(0, 60)).join(", ")})` : ""}`);
-  if (pool.length === 0) return null;
-  const val = await bildvaljare(ctx, pool.map((p) => p.v));
-  return val === null ? null : { lokal: pool[val].lokal, index: pool[val].index };
+  log(`${ctx.model}: ${kallor.length} kandidater, ${pool.length} gick att hämta${pool.length < kallor.length ? ` (föll: ${kallor.filter((_, i) => !lokala[i] && !textfel[i] && !variantfel[i]).map((k) => k.src.slice(0, 60)).join(", ") || "inga"}${textfel.some(Boolean) ? `; fel kategori i texten: ${textfel.filter(Boolean).length}` : ""}${variantfel.some(Boolean) ? `; fel eller obekräftat utförande: ${variantfel.filter(Boolean).length}` : ""})` : ""}`);
+  let kvar = pool;
+  for (let varv = 0; varv < 3 && kvar.length > 0; varv++) {
+    const val = await bildvaljare(ctx, kvar.map((p) => p.v));
+    const vald = val === null ? undefined : kvar[val];
+    if (!vald) return null;
+    if (!krav.fam) return { lokal: vald.lokal, index: vald.index };
+    const grind = await grindBild(vald.lokal, krav, texter(kallor[vald.index]), sajt(kallor[vald.index]));
+    if (grind.ok) {
+      log(`${ctx.model}: kategorin godkänd — ${grind.skal}`);
+      return { lokal: vald.lokal, index: vald.index };
+    }
+    loggaAvvisad(ctx.model, `valet (bild ${vald.index + 1} av ${kallor.length})`, grind.skal);
+    kvar = kvar.filter((p) => p !== vald);
+  }
+  return null;
 }
 
 // --- A: produktsidan ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 const PRISJAMFORARE = /\b(pricerunner|prisjakt|kelkoo|shopzilla|idealo|pricespy|jamforpris|compare)\b/;
 const MARKNAD = /\b(tradera|blocket|facebook|ebay|vinted|olx|gumtree|craigslist|sellpy|auctionet|bukowskis|marketplace)\b/;
+/** Sajter där annonsens bilder duger som reserv (lankbilder.ts, steg M): auktion och annonser där en privatperson eller ett auktionshus fotograferat just den möbeln. Facebook ingår inte: sidorna går inte att läsa utan inloggning. */
+const ANNONSSAJT = /\b(tradera|blocket|auctionet|bukowskis|sellpy|vinted|ebay|olx)\b/;
+/** Är adressen en annonssajt som steg M får läsa? (Värdnamnet, inte sökvägen.) */
+export const arAnnonssajt = (url: string): boolean => {
+  try {
+    return ANNONSSAJT.test(norm(new URL(url).hostname.replace(/^www\./i, "")));
+  } catch {
+    return false;
+  }
+};
 const EJ_SIDA = /\b(google|youtube|pinterest|instagram|issuu|wikipedia|reddit)\b/;
 const KATEGORI = /(^|\/)(cat|category|categories|kategori|kategorier|collection|collections|kollektion|series|serie|search|sok)(\/|$)/;
 /** Tillbehör till möbeln (klädsel, kudde, ben) är inte möbeln: en sida om dem ger fel bild. */
@@ -307,6 +451,16 @@ const TILLBEHOR = /\b(kladsel|overdrag|slipcover|cover|cushion|kudde|tillbehor|a
  * annonser och prisjämförare ger fel eller ingen bild. Modellens namn ska stå i adressens sökväg, och sökvägen får inte peka på en annan typ (…/soffor/impulse-soffa för en fåtölj).
  */
 export function arProduktsida(url: string, c: Pick<RefKandidat, "model" | "productType" | "undertyp">): boolean {
+  if (!arMojligSida(url, c)) return false;
+  // Adressen bär modellens namn, inte dess storlek: "zyl-puff" för "Zyl Puff Ø70 cm" (storlek.ts).
+  return ord(avkodad(new URL(url).pathname)).includes(ord(basnamn(c.model)));
+}
+
+/**
+ * Allt som arProduktsida kräver UTOM modellnamnet i adressen. Används för sidor AI-läget självt angav för förslaget: butikernas adresser är ofta bara nummer (bolia.com/…/02-023-35_00119/), och då är
+ * det sidans rubrik som får visa att den gäller modellen (sidanArModellen).
+ */
+export function arMojligSida(url: string, c: Pick<RefKandidat, "model" | "productType" | "undertyp">): boolean {
   let u: URL;
   try {
     u = new URL(url);
@@ -316,14 +470,16 @@ export function arProduktsida(url: string, c: Pick<RefKandidat, "model" | "produ
   if (!/^https?:$/.test(u.protocol)) return false;
   const host = norm(u.hostname.replace(/^www\./i, ""));
   if (PRISJAMFORARE.test(host) || MARKNAD.test(host) || EJ_SIDA.test(host)) return false;
-  const p = u.pathname.toLowerCase();
+  // Avkodad: butiker skriver "skaft%C3%B6-b%C3%A4ddsoffa" för Skaftö, och modellens namn (Skaftö, Öland, Sandö, Svanö …) hittades då aldrig i sökvägen — en riktig produktsida avvisades.
+  const p = avkodad(u.pathname).toLowerCase();
   if (p.replace(/\//g, "") === "" || /\.(pdf|zip)$/.test(p) || KATEGORI.test(p)) return false;
   const pn = norm(p);
-  if (!ord(pn).includes(ord(c.model))) return false;
   if (TILLBEHOR.test(pn)) return false;
   const fam = typfamilj(c.productType);
-  if (fam && motsagerTyp(p, fam)) return false;
-  if (c.undertyp && motsagerUndertyp(p, c.undertyp)) return false;
+  // Modellens eget namn är inget bevis om kategori ("Bordeaux" innehåller "bord", "Stolpe" "stol"): sökvägen läses utan det.
+  const pKat = utanNamn(p, [c.model]);
+  if (fam && motsagerTyp(pKat, fam)) return false;
+  if (c.undertyp && motsagerUndertyp(pKat, c.undertyp)) return false;
   return true;
 }
 
@@ -332,10 +488,14 @@ export interface SidaInnehall {
   titlar: string[];
   jsonldMarke: string | null;
   bilder: string[];
+  /** Ord ur sidans strukturerade data som säger vad den GÄLLER: produktens namn och kategori, brödsmulans nivåer ("Soffor"). Används av kategorikontrollen; äldre sidor och tester kan sakna fältet. */
+  jsonldTyp?: string[];
 }
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
 const BILD_BORT = /(logo|favicon|sprite|placeholder|spinner|pixel|banner|\.svg(\?|$))/i;
+/** JSON-LD-nycklar som pekar på ANDRA produkter än sidans egen. */
+const RELATERADE = /^(isRelatedTo|isSimilarTo|isAccessoryOrSparePartFor|isConsumableFor|relatedLink)$/i;
 const absUrl = (u: string, bas: string): string => {
   try {
     return new URL(u.replace(/&amp;/g, "&"), bas).href;
@@ -348,6 +508,7 @@ const text = (h: string): string => h.replace(/<[^>]+>/g, " ").replace(/&amp;/g,
 /** Titlar, märke ur JSON-LD och bildkandidater (JSON-LD Product.image först, sedan og:image och twitter:image). Ren funktion, testas mot exempel-HTML. */
 export function lasSida(html: string, slutUrl: string): SidaInnehall {
   const bilder: string[] = [];
+  const jsonldTyp: string[] = [];
   let jsonldMarke: string | null = null;
   for (const m of html.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
     try {
@@ -361,7 +522,18 @@ export function lasSida(html: string, slutUrl: string): SidaInnehall {
         }
         const br = o.brand;
         if (!jsonldMarke && br) jsonldMarke = typeof br === "string" ? br : ((br as { name?: string }).name ?? null);
-        for (const k of Object.keys(o)) if (typeof o[k] === "object") walk(o[k]);
+        // Vad sidan gäller: produktens namn och kategori, och brödsmulans nivåer ("Hem > Soffor > Stockholm").
+        const typer = ([] as unknown[]).concat(o["@type"]).map(String).join(" ");
+        if (/product/i.test(typer) && typeof o.name === "string") jsonldTyp.push(o.name);
+        if (typeof o.category === "string") jsonldTyp.push(o.category);
+        if (/breadcrumblist/i.test(typer) && Array.isArray(o.itemListElement)) {
+          for (const el of o.itemListElement as Array<{ name?: unknown; item?: { name?: unknown } | string }>) {
+            const n = typeof el?.name === "string" ? el.name : typeof el?.item === "object" ? el.item?.name : null;
+            if (typeof n === "string") jsonldTyp.push(n);
+          }
+        }
+        // Produkter som sidan bara PEKAR PÅ (relaterade, liknande, tillbehör) är inte sidans produkt: deras bilder får inte bli modellens bild (en fåtölj "som passar till" soffan).
+        for (const k of Object.keys(o)) if (typeof o[k] === "object" && !RELATERADE.test(k)) walk(o[k]);
       };
       walk(JSON.parse(m[1]));
     } catch {
@@ -382,7 +554,25 @@ export function lasSida(html: string, slutUrl: string): SidaInnehall {
   if (og) titlar.push(text(og[1]));
   const h1 = /<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(html);
   if (h1) titlar.push(text(h1[1]));
-  return { slutUrl, titlar, jsonldMarke, bilder: [...new Set(bilder.filter((u) => /^https?:/.test(u) && !BILD_BORT.test(u)))].slice(0, 6) };
+  return { slutUrl, titlar, jsonldMarke, bilder: [...new Set(bilder.filter((u) => /^https?:/.test(u) && !BILD_BORT.test(u)))].slice(0, 6), jsonldTyp: [...new Set(jsonldTyp.map((t) => text(t)).filter(Boolean))].slice(0, 12) };
+}
+
+/**
+ * Säger sidan ENTYDIGT att den gäller en annan möbelkategori än kandidatens? Adressens sökväg, titeln (title, og:title, h1) och sidans strukturerade data (produktnamn, kategori, brödsmula) läses.
+ * "Stockholm fåtölj" eller "Hem > Fåtöljer > Stockholm" för en soffa = ja. Nämns flera kategorier, eller ingen, är svaret nej (bilderna prövas ändå av kategorigrinden i valjBland).
+ * `medTitlar: false` för annonssidor: deras titlar bär kategorirader ("Möbler - Fåtölj") som inte säger vad annonsen handlar om, så där räknas bara sökvägen.
+ */
+export function sidanArFelKategori(c: Pick<RefKandidat, "brand" | "model" | "productType" | "undertyp">, s: Pick<SidaInnehall, "slutUrl" | "titlar" | "jsonldTyp">, medTitlar = true): boolean {
+  const krav = kravFran(c);
+  if (!krav.fam) return false;
+  let sokvag = "";
+  try {
+    sokvag = avkodad(new URL(s.slutUrl).pathname);
+  } catch {
+    /* ogiltig adress: ingen sökväg */
+  }
+  // Sajtens namn ("… | Soffadirekt") ur adressen räknas inte som bevis om kategori.
+  return textDom(krav, [sokvag, ...(medTitlar ? [...s.titlar, ...(s.jsonldTyp ?? [])] : [])], [s.slutUrl]) === "fel";
 }
 
 /** Står märket OCH modellen i sidans adress, titel eller märkesfält? Brödtexten räknas aldrig ("sits" är också svenska för "seat"). */
@@ -390,7 +580,8 @@ export function sidanArModellen(c: Pick<RefKandidat, "brand" | "model">, s: Pick
   const u = ord(s.slutUrl);
   const t = ord(s.titlar.join(" | "));
   const b = norm(c.brand);
-  const modellOk = u.includes(ord(c.model)) || t.includes(ord(c.model));
+  const namn = ord(basnamn(c.model));
+  const modellOk = u.includes(namn) || t.includes(namn);
   const markeOk = !b || u.includes(` ${b} `) || t.includes(` ${b} `) || (!!s.jsonldMarke && norm(s.jsonldMarke).includes(b));
   return modellOk && markeOk;
 }
@@ -407,6 +598,8 @@ async function hamtaSida(url: string): Promise<SidaInnehall | null> {
   }
 }
 let sidhamtare: (url: string) => Promise<SidaInnehall | null> = hamtaSida;
+/** Hämtar och läser en sida med den aktuella hämtaren (som testerna kan byta ut). Används av lankbilder.ts, som lägger sin egen cache ovanpå. */
+export const hamtaSidan = (url: string): Promise<SidaInnehall | null> => sidhamtare(url);
 /** För tester. `null` återställer. */
 export function settSidhamtare(fn: ((url: string) => Promise<SidaInnehall | null>) | null): void {
   sidhamtare = fn ?? hamtaSida;
@@ -434,14 +627,18 @@ export async function losFranProduktlank(c: RefKandidat, jobId: string): Promise
     log(`${id} ${c.model}: A avvisad — sidan visar inte tydligt ${c.brand} ${c.model} (${sida.slutUrl.slice(0, 70)})`);
     return null;
   }
+  if (sidanArFelKategori(c, sida)) {
+    log(`${id} ${c.model}: A avvisad — sidan gäller en annan möbelkategori än ${typOrd(c)} (${sida.slutUrl.slice(0, 70)})`);
+    return null;
+  }
   if (sida.bilder.length === 0) {
     log(`${id} ${c.model}: A föll — inga bilder på sidan`);
     return null;
   }
   const titel = sida.titlar[0] || sida.slutUrl;
   const vinnare = await valjBland(
-    { brand: c.brand, model: c.model, ord: typOrd(c), beskrivning: c.beskrivning, jobId },
-    sida.bilder.slice(0, 5).map((src) => ({ src, titel, kalla: new URL(sida.slutUrl).hostname.replace(/^www\./, ""), referer: sida.slutUrl })),
+    valjCtx(c, { jobId }),
+    sida.bilder.slice(0, 5).map((src) => ({ src, titel, kalla: new URL(sida.slutUrl).hostname.replace(/^www\./, ""), referer: sida.slutUrl, bevis: sida.titlar })),
   );
   if (!vinnare) {
     log(`${id} ${c.model}: A föll — ingen av sidans bilder dög`);
@@ -470,7 +667,7 @@ export async function losProduktsidor(jobId: string, kandidater: RefKandidat[], 
 export function belaggIAdress(c: Pick<RefKandidat, "brand" | "model">, adresser: Array<string | undefined>): boolean {
   const u = ord(adresser.filter(Boolean).join(" "));
   const b = norm(c.brand);
-  return u.includes(ord(c.model)) && (!b || u.includes(` ${b} `));
+  return u.includes(ord(basnamn(c.model))) && (!b || u.includes(` ${b} `));
 }
 
 const standardSokare: Sokare = async (c, jobId, maxSok) => {
@@ -542,8 +739,8 @@ export async function losFranSokning(c: RefKandidat, jobId: string): Promise<Ref
   for (const a of alla) if (!giltiga.includes(a)) log(`${id} ${c.model}: B-alternativ avvisat — märket och modellen står inte i adressen (${a.img.slice(0, 80)})`);
   if (giltiga.length === 0) return null;
   const vinnare = await valjBland(
-    { brand: c.brand, model: c.model, ord: typOrd(c), beskrivning: c.beskrivning, jobId },
-    giltiga.map((a) => ({ src: a.img, titel: a.sida || a.img, kalla: (() => { try { return new URL(a.img).hostname.replace(/^www\./, ""); } catch { return undefined; } })(), referer: a.sida || null })),
+    valjCtx(c, { jobId }),
+    giltiga.map((a) => ({ src: a.img, titel: a.sida || a.img, kalla: (() => { try { return new URL(a.img).hostname.replace(/^www\./, ""); } catch { return undefined; } })(), referer: a.sida || null, bevis: [a.img] })),
   );
   if (!vinnare) {
     log(`${id} ${c.model}: B avvisad — ingen av ${giltiga.length} bilder gick att hämta eller dög`);

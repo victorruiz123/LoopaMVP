@@ -2,21 +2,31 @@
  * Flödet mot Googles AI-läge via SerpApi — en port av appskalets main.js (scripts/loopa-app-prototype/, där frågorna bor) (prepare, identify, askSpecs, findImages), steg för steg:
  *
  *   prepare   omslagsbilden läggs ut på en kortlivad adress (appskalet lade in den i AI-lägets ruta)
- *   identify  EN fråga: PROMPT + bildbegäran (+ bilden). Googles bildrader läses ur den råa sidan i samma sökning (bildrader.ts) och blir modellkortens bilder. Inga uppföljningsfrågor.
+ *   identify  fråga 1 = PROMPT (+ bilden) och inget mer: AI-läget väljer själv de fyra förslag det tror mest på, och vi ber aldrig om fler i efterhand (2026-12-12); bildsökningarna startar så fort
+ *             modellerna är namngivna, medan servern översätter svaret till kort
  *   askSpecs  fråga efter valet = SPEC_PROMPT i samma samtal, två försök om AI-läget inte svarar
  *   findImages  reserv för kort som inte fick någon bild ur svaret: en bildsökning per sådan modell (SerpApis google_images), alla parallellt
  *
- * FRÅGORNA bygger på de från main.js (prompts.ts är genererad ur den filen); identifieringsfrågan har bildbegäran efter sig. Servern efter detta (strukturering, kort, specsteg, kontroller) är SAMMA kod som för appskalet:
+ * FRÅGORNA är de från main.js, ord för ord (prompts.ts är genererad ur den filen); bara med LOOPA_AIMODE_BILDTEST=1 läggs en bildbegäran efter identifieringsfrågan. Servern efter detta (strukturering, kort, specsteg, kontroller) är SAMMA kod som för appskalet:
  * webben anropar den som förut, bara bryggen under (web/src/lib/serpApiBridge.ts) pratar med de här funktionerna i stället för med Electron.
  */
 
 import fs from "node:fs";
 import path from "node:path";
 import { SerpApiError, http, serpApiSearch, withoutKey, type SerpApiJson, type SerpApiParams } from "./client.js";
-import { PROMPT, SPEC_PROMPT, countProposals, proposalNames } from "./prompts.js";
+import { PROMPT, SPEC_PROMPT, countProposals, proposalNames, undertypUr } from "./prompts.js";
+import { typfamilj } from "../candidateType.js";
+import { utforandeForKandidat } from "../variantgrind.js";
+import { basnamn } from "../storlek.js";
 import { referensKedjaPa } from "../referensbild.js";
-import { BILDBEGARAN, forberedGoogleBilder } from "./bildrader.js";
-import { NO_ANSWER, answerText, collectLinks, imageRows, referenceSection } from "./render.js";
+import { BILDTEST_TILLAGG, bilderISvaret, bildtestPa } from "./bildtest.js";
+import { medMarknadslank } from "./lankfraga.js";
+import { forberedGoogleBilder, forvarmGoogleBilder } from "./bildrader.js";
+import { lankarForModell, lankarUrSvaret, losLankbilder, rensaLankar } from "../lankbilder.js";
+import { forslagskallor, type Forslagskalla } from "../forslagskallor.js";
+import { typFranBytes } from "../candidateType.js";
+import type { Undertyp } from "../candidateType.js";
+import { NO_ANSWER, answerText, collectLinks, imageRows, lankarUrSida, referenceSection } from "./render.js";
 import {
   MAX_AI_CALLS_PER_SESSION,
   MAX_IMAGE_CALLS_PER_SESSION,
@@ -79,13 +89,33 @@ interface Asked {
   text: string;
   links: string[];
   sources: string;
+  /** Adresserna bakom svarets länktexter, ur den råa sidan. Hålls isär från samtalets länkar: de är till för modellkortens sidor och bilder, inte för måttfrågan. */
+  sidlankar: string[];
+  /** Källorna svaret anger per förslag (forslagskallor.ts). */
+  kallor: Forslagskalla[];
+}
+
+/** Adresserna bakom svarets länktexter (render.ts lankarUrSida). En extra hämtning av sidan SerpApi redan sparat: ingen ny sökning. Faller den blir det inga länkar, aldrig ett fel. */
+async function lankarFranSidan(url: unknown, svar: string): Promise<string[]> {
+  if (typeof url !== "string" || !url) return [];
+  const t0 = Date.now();
+  try {
+    const res = await http.fetch(url, { signal: AbortSignal.timeout(8_000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const ut = lankarUrSida((await res.text()).slice(0, 8_000_000), svar);
+    log(`${ut.length} länkar ur den råa sidan på ${Date.now() - t0} ms`);
+    return ut;
+  } catch (err) {
+    log(`den råa sidan gick inte att läsa för länkar: ${err instanceof Error ? err.message.slice(0, 100) : err}`);
+    return [];
+  }
 }
 
 /**
  * EN fråga till AI-läget och svaret som ren text. Första frågan bär bilden (`image_url`); varje fråga därefter fortsätter samtalet med token från förra svaret. Samma kontroller som skalets
  * `ask`: AI-lägets eget "Det verkar inte finnas något svar" och ett svar under 200 tecken är inget svar.
  */
-async function ask(s: Session, text: string, o: { label: string; continues: boolean }): Promise<Asked> {
+async function ask(s: Session, text: string, o: { label: string; continues: boolean; sidlankar?: boolean }): Promise<Asked> {
   if (s.aiCalls >= MAX_AI_CALLS_PER_SESSION) throw new SerpApiError(`Taket för frågor till AI-läget per samtal (${MAX_AI_CALLS_PER_SESSION}) är nått.`);
   if (o.continues && !s.token) throw new SerpApiError("AI-läget gav ingen token att fortsätta samtalet med (subsequent_request_token saknas i förra svaret).");
   if (!o.continues && !s.imageUrl) throw new SerpApiError("bilderna är inte iläggda (prepare saknas)");
@@ -124,7 +154,7 @@ async function ask(s: Session, text: string, o: { label: string; continues: bool
     ms,
     continued: o.continues,
     withImage: !o.continues,
-    raHtml: typeof meta.raw_html_file === "string" ? meta.raw_html_file : null,
+    ...(bildtestPa() ? { bilder: bilderISvaret(resp), falt: Object.keys(resp), raHtml: typeof meta.raw_html_file === "string" ? meta.raw_html_file : null } : {}),
   });
   saveCall(s, o.label, params, resp);
   // Token för nästa fråga sparas bara när SerpApi gav en: ett svar utan token (ett misslyckat svar) ska inte bryta samtalet för det som redan finns.
@@ -134,7 +164,8 @@ async function ask(s: Session, text: string, o: { label: string; continues: bool
   if (answer.length < 200) throw new Error("inget svar från AI-läget inom tiden");
   const links = collectLinks(resp, answer);
   for (const l of links) if (!s.links.includes(l)) s.links.push(l);
-  return { text: answer, links, sources: referenceSection(resp) };
+  const sidlankar = o.sidlankar ? await lankarFranSidan(meta.raw_html_file, answer) : [];
+  return { text: answer, links, sources: referenceSection(resp), sidlankar, kallor: forslagskallor(resp) };
 }
 
 /** Frågorna går i tur och ordning per samtal: en uppföljning bygger på förra svarets token. */
@@ -194,17 +225,26 @@ export interface ImageQuery {
   model: string;
   productType: string | null;
   undertyp?: string | null;
+  /** "3-sits": med i sökfrågan, så att träffarna visar rätt utförande (variantgrind.ts prövar dem sedan). */
+  utforande?: string | null;
   retry?: boolean;
 }
 
+/**
+ * Sökningen gäller modellen, inte dess storlek (storlek.ts): "Zyl Puff Ø70 cm" och "Zyl Puff Ø50 cm" är samma bilder och delar EN bildsökning, och sidornas titlar heter "Zyl Puff". Antalet sitsar
+ * (soffor) går ändå med i frågan via `utforande`, så att träffarna visar rätt utförande.
+ */
 const imgKey = (brand: string, q: ImageQuery): string =>
-  [brand, q.model, q.undertyp || q.productType || "", q.retry ? "retry" : ""].join("|").toLowerCase().replace(/[^\p{L}\p{N}|]+/gu, "");
+  [brand, basnamn(q.model), q.utforande ?? "", q.undertyp || q.productType || "", q.retry ? "retry" : ""].join("|").toLowerCase().replace(/[^\p{L}\p{N}|]+/gu, "");
 
 /** EN modells bildsökning. Frågan är skalets: märke, modell, undertyp eller typ, och vid andra försöket "produktbild". Faller sökningen lämnas modellen utan rader, som skalet gör vid captcha. */
 async function searchOne(s: Session, brand: string, q: ImageQuery): Promise<ImageRowsGroup> {
   // Kedjan (referensbild.ts): "produktbild framifrån" i frågan ger katalogliknande träffar (din observation 2026-11-09; mätt på 10 modeller var förstabilden ändå fel typ/märke/begagnat i 7, därför väljer reglerna
   // och det jämförande valet och inte förstabilden). Utan kedjan gäller skalets fråga: bara vid andra försöket "produktbild".
-  const text = [brand, q.model, q.undertyp || q.productType || "", referensKedjaPa() ? "produktbild framifrån" : q.retry ? "produktbild" : ""].join(" ").replace(/\s+/g, " ").trim();
+  // Sorten läggs inte till en gång till när namnet redan säger den ("Zyl Puff puff").
+  const sort = q.undertyp || q.productType || "";
+  const sorten = sort && basnamn(q.model).toLowerCase().includes(sort.toLowerCase()) ? "" : sort;
+  const text = [brand, basnamn(q.model), q.utforande ?? "", sorten, referensKedjaPa() ? "produktbild framifrån" : q.retry ? "produktbild" : ""].join(" ").replace(/\s+/g, " ").trim();
   const params: SerpApiParams = { engine: "google_images", q: text, hl: "sv", gl: "se", location: LOCATION() };
   const t0 = Date.now();
   try {
@@ -230,27 +270,107 @@ function searchCached(s: Session, brand: string, q: ImageQuery): Promise<ImageRo
     p = searchOne(s, brand, q);
     s.imgCache.set(k, p);
   }
-  return p;
+  // Raderna delas av alla storlekar av samma modell, men varje korts grupp bär ITS namn: identify.ts hittar gruppen på kortets namn.
+  return p.then((g) => (g.model === q.model ? g : { ...g, model: q.model }));
+}
+
+/** Ord som följer ett modellnamn utan att vara en del av det: "Impulse Fåtölj", "Brandon Sofa", "Stella Armchairs". */
+const TYPORD = /^(?:fåtölj|soffa|stol|bord|säng|armchair|sofa|couch|chair|bed|table)\p{L}*$/iu;
+
+/**
+ * Är namnet ETT ord i svaret? Namnläsningen (proposalNames) tar bara rubrikens FÖRSTA ord: "Zyl" för "Zyl Puff Ø70 cm", "Stockholm" för "Stockholm Premium". En bildsökning på det ordet har ett annat
+ * namn än kortets och används aldrig, men kostar en sökning. Fortsätter namnet var som helst i svaret med ett till ord med stor bokstav (som inte är en möbeltyp) är det troligen längre än ett ord:
+ * då väntar vi på kortens namn. Ren funktion.
+ */
+export function arEttOrdsNamn(answer: string, name: string): boolean {
+  const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  for (const m of String(answer).matchAll(new RegExp(`(?<![\\p{L}\\p{N}])${esc}[ \\t]+(\\p{Lu}[\\p{L}\\p{N}-]*)`, "gu"))) if (!TYPORD.test(m[1])) return false;
+  return true;
+}
+
+/**
+ * Bildsökningarna börjar nu, medan serverns tolkning pågår (som skalets prefetchImages). Bara för namn som är ETT ord (arEttOrdsNamn): ett namn som "Zyl Puff" läses av namnläsningen som "Zyl", och en
+ * sökning på det är betald men oanvändbar. Sökningarna för de längre namnen görs när korten är klara; storlekar av samma modell delar då EN sökning (imgKey).
+ */
+function prefetchImages(s: Session, brand: string, furnitureType: string | null, answer: string, lankar: string[], kallor: Forslagskalla[] = []): void {
+  const namn = proposalNames(answer, brand);
+  for (const name of namn) {
+    if (!arEttOrdsNamn(answer, name)) continue;
+    const utforande = typfamilj(furnitureType) === "soffa" ? utforandeForKandidat(answer, name, namn) : null;
+    const q: ImageQuery = { model: name, productType: furnitureType || null, undertyp: undertypUr(answer, name), utforande };
+    void sokOmGratisInteRacker(s, brand, q, lankar, kallor.filter((k) => k.rubrik.toLowerCase().includes(name.toLowerCase())).flatMap((k) => k.lankar));
+  }
+}
+
+/** Så länge får den gratis bilden ur svarets egna länkar på sig innan en betald bildsökning startar. */
+const GRATIS_MS = () => Number(process.env.LOOPA_GRATISBILD_MS ?? 4_000) || 0;
+
+/**
+ * GRATIS FÖRST (2026-12-14, säljarens krav: inga onödiga sökningar, men snabbt). Har svaret en länk för modellen prövas den sidans bild (lankbilder.ts, samma regler som kortens bild) i högst GRATIS_MS.
+ * Ger den ingen bild, eller finns ingen länk, söker vi som förut — sökningen tar 14 s i median, så den ska starta medan svaret översätts och inte efteråt. Skulle kortets bild ändå saknas
+ * (andra värden än här) begär webben den av findImages, så ett fel här kostar tid men aldrig en bild.
+ */
+async function sokOmGratisInteRacker(s: Session, brand: string, q: ImageQuery, lankar: string[], citerade: string[] = []): Promise<void> {
+  try {
+    if (referensKedjaPa() && GRATIS_MS() > 0) {
+      const c = { brand, model: q.model, productType: q.productType, undertyp: (q.undertyp ?? null) as Undertyp | null, utforande: q.utforande ?? null, sourceUrl: null, citerade };
+      const { produkt, marknad } = lankarForModell(c, lankar);
+      if (produkt.length + marknad.length > 0) {
+        const traff = (await losLankbilder("forhand", [c], lankar, GRATIS_MS())).get(q.model);
+        if (traff) return log(`bild ur svarets länk för ${q.model}: ingen bildsökning`);
+      }
+    }
+  } catch {
+    /* det gratis försöket får aldrig stoppa sökningen */
+  }
+  if (!s.imgCache.has(imgKey(brand, q))) log(`bildsök i förväg: "${[brand, q.model, q.utforande ?? "", q.undertyp || q.productType || ""].join(" ").replace(/\s+/g, " ").trim()}"`);
+  await searchCached(s, brand, q);
 }
 
 export async function findImages(s: Session, brand: string, queries: ImageQuery[]): Promise<ImageRowsGroup[]> {
+  // Bildtestet: inga bildsökningar, så att uppladdningen kostar en enda sökning.
+  if (bildtestPa()) return queries.map((q) => ({ model: q.model, rows: [] }));
   return Promise.all(queries.map((q) => searchCached(s, brand, q)));
 }
 
 // --- Etapp 1b: identify -----------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-export async function identify(s: Session, brand: string, furnitureType: string | null): Promise<{ answer: string; links: string[] }> {
+export async function identify(
+  s: Session,
+  brand: string,
+  typ: string | null,
+  o: { typUrBild?: boolean } = {},
+): Promise<{ answer: string; links: string[]; furnitureType?: string | null; forslagLankar?: Forslagskalla[] }> {
   return enqueue(s, async () => {
+    // Frågan ställd redan vid omslagsfotot, innan jobbet finns: möbeltypen läses då här, ur samma bild.
+    let furnitureType = typ;
+    if (!furnitureType && o.typUrBild && s.imageName) {
+      const im = getImage(s.imageName);
+      if (im) furnitureType = await typFranBytes(im.buf, im.mime).catch(() => null);
+    }
     log(`identify: märke ${brand}, typ ${furnitureType || "okänd"}`);
     if (!s.imageUrl) throw new Error("bilderna är inte iläggda (prepare saknas)");
-    const first = await ask(s, `${PROMPT(brand, furnitureType)} ${BILDBEGARAN}`, { label: "identifiering", continues: false });
+    const fraga = medMarknadslank(bildtestPa() ? `${PROMPT(brand, furnitureType)} ${BILDTEST_TILLAGG}` : PROMPT(brand, furnitureType));
+    const first = await ask(s, fraga, { label: "identifiering", continues: false, sidlankar: !bildtestPa() });
+    if (bildtestPa()) {
+      const turn = s.turns.at(-1);
+      const answer = withSources(first);
+      // Googles bildrader ur den råa sidan sparas för jobbet (nyckel = svarstexten). Se bildrader.ts.
+      const antal = await forberedGoogleBilder(answer, turn?.raHtml ?? null);
+      if (turn) turn.googleBilder = antal;
+      // Kortbildernas original hämtas medan servern översätter svaret till kort, i stället för efteråt. Valet blir detsamma; se forvarmGoogleBilder.
+      if (antal > 0) forvarmGoogleBilder(answer, brand, furnitureType, proposalNames(first.text, brand));
+      log(`BILDTEST: ${antal} bilder i Googles bildrader, ${turn?.bilder?.length ?? 0} i den tolkade datan. Inga uppföljningar eller bildsökningar.`);
+      return { answer, links: s.links.slice(0, 60) };
+    }
+    // EN fråga, och svaret är förslagen (2026-12-12, på säljarens krav): AI-läget väljer själv de fyra det tror mest på, och vi ber aldrig om fler modeller i efterhand. Förut kom en uppföljning
+    // ("Ge 1 förslag till … andra än …") när färre än fyra namn lästes ut, men namnläsningen tar bara FÖRSTA ordet av en rubrik ("Zyl" för "Zyl Puff Ø70 cm", "Zyl Puff Ø50 cm", "Zyl Puff Ø90 cm"),
+    // så fyra riktiga förslag räknades som två, och en onödig fråga tvingade fram en modell AI-läget inte trodde på. Färre än fyra förslag är ett ärligt svar och blir färre kort.
     const answer = withSources(first);
     log(`identifiering klar: ${first.text.length} tecken, ${countProposals(first.text, brand)} förslag: ${proposalNames(first.text, brand).join(", ")}`);
-    // Googles bildrader ur den råa sidan (samma sökning) sparas tills korten byggs; nyckeln är svarstexten. Kastar aldrig: utan bildrader söks bilderna i efterhand.
-    const turn = s.turns.at(-1);
-    const antal = await forberedGoogleBilder(answer, turn?.raHtml ?? null, http.fetch);
-    if (turn) turn.googleBilder = antal;
-    return { answer, links: s.links.slice(0, 60) };
+    const links = [...new Set([...first.sidlankar, ...s.links])].slice(0, 60);
+    prefetchImages(s, brand, furnitureType, first.text, rensaLankar([...links, ...lankarUrSvaret(answer)]), first.kallor);
+    return { answer, links, furnitureType, forslagLankar: first.kallor };
   });
 }
 
@@ -259,6 +379,7 @@ export async function identify(s: Session, brand: string, furnitureType: string 
 /** Frågan efter valet, i samma samtal. Två försök om AI-läget inte svarar (skalet mätte att det händer ibland). */
 export async function askSpecs(s: Session, brand: string, model: string, furnitureType: string | null): Promise<{ answer: string; links: string[] }> {
   return enqueue(s, async () => {
+    if (bildtestPa()) throw new Error("måttfrågan är avstängd i bildtestet");
     if (!s.token) throw new Error("inget samtal att fortsätta på");
     let got: Asked | null = null;
     for (let försök = 1; försök <= 2 && !got; försök++) {
@@ -281,7 +402,7 @@ export function transcript(s: Session) {
     imageUrl: s.imageUrl,
     aiCalls: s.aiCalls,
     imageCalls: s.imageCalls,
-    turns: s.turns.map((t) => ({ label: t.label, question: t.question, answer: t.answer, searchId: t.searchId, googleUrl: t.googleUrl, ms: t.ms, continued: t.continued, withImage: t.withImage, error: t.error ?? null, googleBilder: t.googleBilder })),
+    turns: s.turns.map((t) => ({ label: t.label, question: t.question, answer: t.answer, searchId: t.searchId, googleUrl: t.googleUrl, ms: t.ms, continued: t.continued, withImage: t.withImage, error: t.error ?? null, bilder: t.bilder, falt: t.falt, googleBilder: t.googleBilder })),
   };
 }
 

@@ -23,6 +23,8 @@ import OmOssScreen from "./screens/OmOssScreen";
 import AffiliateScreen from "./screens/AffiliateScreen";
 import { isAffiliatePath, isOmOssPath } from "./components/HemFlikar";
 import KopApp from "./kop/KopApp";
+import HittaApp from "./hitta/HittaApp";
+import { isHittaPath } from "./hitta/router";
 import { isButikPath } from "./butik/router";
 import { isKopPath } from "./kop/router";
 import AffarApp from "./affar/AffarApp";
@@ -39,6 +41,7 @@ import ListingBuildWait from "./components/ListingBuildWait";
 import { AuthRequiredError, claimGuestJobs, createJob, fetchFurnitureType, getJob, postExternalIdentification, postExternalImages, postExternalSpecs, selectModel, findMoreModels, saveDisclosures, selectVariant, type CapturedShot, ensureMediaSession } from "./api";
 import { inApp, sendAllImages, type LoopaAppBridge } from "./lib/appBridge";
 import { syncSerpApiBridge } from "./lib/serpApiBridge";
+import { taTidigt } from "./lib/tidigAi";
 import { useJobPoll } from "./lib/useJobPoll";
 import { useT } from "./lib/i18n";
 import type { AdminUser, ConditionJob, ConditionResult, FurnitureIdentity, ModelCandidate } from "./types";
@@ -179,6 +182,9 @@ export default function App() {
    */
   const kop = isKopPath(pathname);
 
+  /** /hitta — köpsökningen över alla marknadsplatser. Ett vägval på adressen, som butiken och köpsidan. */
+  const hitta = isHittaPath(pathname);
+
   /**
    * /kop/analysera, /a/:token, /affar/:id — Trygg affär.
    *
@@ -207,7 +213,7 @@ export default function App() {
    * skärmnamnet. Här mäts allt annat — butiken, köpsidan, kortet, Trygg affär, de juridiska sidorna.
    * Se lib/besok.ts.
    */
-  const flodetVisas = !losenordslage && !affar && !kop && !butik && !legalDoc && !publicId && !omOss && !affiliateSida;
+  const flodetVisas = !losenordslage && !affar && !kop && !hitta && !butik && !legalDoc && !publicId && !omOss && !affiliateSida;
   useEffect(() => {
     if (!flodetVisas) besok.sidaVisad(pathname, null);
   }, [pathname, flodetVisas]);
@@ -223,6 +229,8 @@ export default function App() {
         <AffarApp />
       ) : kop ? (
         <KopApp />
+      ) : hitta ? (
+        <HittaApp />
       ) : butik ? (
         <ButikApp />
       ) : legalDoc ? (
@@ -831,10 +839,11 @@ const UPPLADDNING_TAK_MS = 150_000;
 /** Hur länge väljarskärmen väntar på bildsökningen för modellkorten (SerpApi-flödet) innan korten visas som de är. */
 const EXTERNAL_IMAGES_WAIT_MS = 120_000;
 /**
- * Hur länge modellkorten hålls tillbaka i väntan på bilderna innan de visas ändå. Se IdentifyGate. Att vänta i laddningsskärmen är mindre irriterande än kort som byter innehåll medan man tittar:
+ * Hur länge modellkorten hålls tillbaka i väntan på bilderna innan de visas ändå. Se IdentifyGate. Var 90 s; säljaren satt då och väntade på kort som redan var klara (2026-12-14: 41 s).
+ * Nu visas de efter högst 8 s, och bilder som kommer senare tonas in (.candidate-photo img). Om den gamla avvägningen:
  * bildsökning, nedladdning och bildkontroller tar ~50 s (fyra förslag).
  */
-const REVEAL_CAP_MS = 90_000;
+const REVEAL_CAP_MS = 8_000;
 
 /**
  * SerpApi-flödet (och appskalet): skickar omslagsbilden (som standard bara den, se nedan) till Googles AI-läge i webbvyn och lämnar svaret till servern. Görs inget i den vanliga webben.
@@ -861,15 +870,26 @@ function startAiModeInApp(jobId: string, brand: string, shots: CapturedShot[]) {
   // Saknas omslaget (sex vinklar ur galleriet) tas den skarpaste bilden: den med flest bytes är den med mest detalj.
   const cover = shots.find((s) => s.role === "cover") ?? shots.reduce<CapturedShot | undefined>((a, b) => (!a || b.dataUrl.length > a.dataUrl.length ? b : a), undefined);
   const ordered = cover ? (sendAllImages() ? [cover, ...shots.filter((s) => s !== cover)] : [cover]) : [];
+  // Frågan är oftast redan ställd, när omslagsfotot togs (lib/tidigAi.ts). Misslyckades den, eller byttes omslaget, ställs den här.
+  const tidigt = cover && !sendAllImages() ? taTidigt(brand, cover.dataUrl) : null;
   void (async () => {
     let items: Array<{ model: string; productType: string | null; undertyp?: string | null }>;
     try {
-      // Bilderna läggs in i AI-läget (cirka 10 s) medan servern läser vilken sorts möbel det är (cirka 3 s): frågan kan då säga "vilka Sits-fåtöljer", som är det som ger rätt förslag.
-      const typeP = fetchFurnitureType(jobId).catch(() => null);
-      await app.prepare({ images: ordered.map((s) => s.dataUrl) });
-      const r = await app.identify({ brand, furnitureType: await typeP });
+      let r = tidigt ? await tidigt.catch(() => null) : null;
+      if (!r) {
+        // Bilderna läggs in i AI-läget (cirka 10 s) medan servern läser vilken sorts möbel det är (cirka 3 s): frågan kan då säga "vilka Sits-fåtöljer", som är det som ger rätt förslag.
+        const typeP = fetchFurnitureType(jobId).catch(() => null);
+        await app.prepare({ images: ordered.map((s) => s.dataUrl) });
+        r = await app.identify({ brand, furnitureType: await typeP });
+      }
       // `imagesPending`: bildsökningen nedan är på väg, så väljarskärmen väntar på den även om serverns egen bildjakt hunnit ge upp.
-      ({ items } = await postExternalIdentification(jobId, { answer: r.answer, links: r.links, imagesPending: true }));
+      ({ items } = await postExternalIdentification(jobId, {
+        answer: r.answer,
+        links: r.links,
+        imagesPending: true,
+        ...(r.furnitureType ? { furnitureType: r.furnitureType } : {}),
+        ...(r.forslagLankar?.length ? { forslagLankar: r.forslagLankar } : {}),
+      }));
     } catch (err) {
       console.warn("[loopa-app] AI-läget gav inget svar:", err);
       void postExternalIdentification(jobId, { failed: err instanceof Error ? err.message : String(err) }).catch(() => undefined);
