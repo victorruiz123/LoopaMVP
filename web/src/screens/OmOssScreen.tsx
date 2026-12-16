@@ -9,7 +9,8 @@ import "./om-oss.css";
 /**
  * Om oss — grundarna, varför idén finns och vart vi är på väg.
  *
- * Texten är personbeskrivningen till UF till AB-stipendiet, nästan ordagrann. Den står här som ett
+ * Texten bygger på personbeskrivningen till UF till AB-stipendiet och är omskriven 2026-12-16 (kortare meningar, tjänsten
+ * beskrivs som aktiv i hela Sverige). Undantag: avsnittet om grundarna står kvar i originalformuleringen. Den står här som ett
  * eget innehållsobjekt per språk i stället för genom `t()`: det är hela stycken, och en ordlista
  * nycklad på svenska stycken hade bara flyttat samma text till ett ställe där den är svårare att läsa.
  * Franskan faller tillbaka på engelskan.
@@ -66,19 +67,19 @@ const SV: Innehall = {
   titleLine1: "Vi gör det hållbara valet till",
   titleAccent: "det enkla valet.",
   intro:
-    "Loopa började som Vips UF – tre gymnasieelever som ville förstå varför så mycket fullt brukbart aldrig säljs vidare. I dag är det en tjänst i drift: du fotograferar möbeln, AI gör resten.",
+    "Loopa började som UF-företaget Vips: tre gymnasieelever som ville veta varför så mycket fullt brukbart aldrig säljs vidare. I dag är det en tjänst i drift, i hela Sverige. Du fotograferar möbeln, AI gör resten.",
   meetFounders: "Möt grundarna",
   cta: "Kontakta oss",
   stats: [
-    { value: "210", icon: "🚪", label: "dörrar vi knackade på i Nynäshamn" },
-    { value: "10 Mt", icon: "🛋️", label: "möbler slängs i EU varje år" },
-    { value: "2 × 2:a", icon: "🏆", label: "Årets UF-företag & Årets innovation, UF-SM" },
+    { value: "210", icon: "🚪", label: "dörrar i Nynäshamn. Där föddes idén" },
+    { value: "10 Mt", icon: "🛋️", label: "möbler slänger EU varje år, de flesta fullt brukbara" },
+    { value: "2 × 2:a", icon: "🏆", label: "i Årets UF-företag och Årets innovation, UF-SM" },
   ],
   why: {
-    heading: "Varför just den här idén",
+    heading: "Därför finns Loopa",
     paragraphs: [
-      "Sommaren 2024 knackade Isac och Benjamin på 210 dörrar i Nynäshamn för att hjälpa folk sälja saker de inte använde. Nästan alla hade något de ville sälja, men nästan ingen gjorde det. Det var varken priset eller viljan som stoppade dem, utan tröskeln: fotografera, skriva annons, svara på frågor, låna släp och offra en helg.",
-      "Värst är möblerna. Varje år slänger EU 10 miljoner ton, de flesta fullt brukbara – inte för att de är trasiga, utan för att det tar en hel helgs arbete att sälja dem. Vi tror inte att lösningen är att människor ska handla mindre, utan att göra det hållbara valet till det enkla valet.",
+      "Sommaren 2024 gick Isac och Benjamin runt i Nynäshamn och knackade på 210 dörrar. Erbjudandet: vi säljer det du inte använder åt dig. Nästan alla hade något de ville bli av med. Nästan ingen hade gjort något åt saken. Det var inte priset som stoppade dem, och inte viljan heller. Det var tröskeln: fota, skriva annons, svara på frågor, låna släp, offra en helg.",
+      "Möblerna är värst. EU slänger 10 miljoner ton varje år och det mesta är helt och fungerande. Inte för att det är trasigt, utan för att det tar en hel helg att sälja. Vi tror inte på att folk ska handla mindre. Vi tror på att göra det hållbara valet till det enkla.",
     ],
     highlight: "Du fotograferar möbeln, AI gör resten.",
     closing: "Det är problemet vi inte kan släppa.",
@@ -106,17 +107,17 @@ const SV: Innehall = {
       "Vi gör olika saker med samma problem: en vill förstå det, en vill testa sig fram till svaret, en hittar en väg runt när det inte finns någon. Det vi har gemensamt är att vi dras till problem som betyder något på riktigt. Möbler som slängs i stället för att säljas vidare är ett sådant.",
   },
   decision: {
-    heading: "Beslutet som format oss",
+    heading: "Det svåraste beslutet",
     paragraphs: [
-      "Under UF-året tog vi Vips UF från idé till fungerande tjänst och slutade tvåa i både Årets UF-företag och Årets innovation på SM. Vägen dit var full av omtag. Vi ändrade tjänsten flera gånger utifrån feedback från kunderna, och den största förändringen var att vi skrotade idén om ännu en marknadsplats. Folk ville inte ha fler ställen att sälja på – de ville bara sälja smidigare. Så vi byggde ett säljverktyg ovanpå de marknadsplatser som redan finns.",
-      "Men nästan allt gjordes fortfarande för hand, och tjänsten kunde inte växa. Det hade varit lätt att hålla fast vid den, för den sålde ju. I stället fattade vi vårt svåraste beslut hittills: att pausa tjänsten och bygga om den från grunden. Det tog månader, men det befäste den viktigaste lärdomen vi tar med in i Loopa.",
+      "Under UF-året tog vi Vips från idé till fungerande tjänst och blev tvåa i både Årets UF-företag och Årets innovation på SM. Vägen dit var full av omtag. Vi ändrade tjänsten flera gånger efter kundernas feedback, och den största ändringen var att vi skrotade idén om ännu en marknadsplats. Folk ville inte ha fler ställen att sälja på. De ville att det skulle gå smidigare. Så vi byggde ett säljverktyg ovanpå marknadsplatserna som redan finns.",
+      "Men nästan allt gjordes fortfarande för hand, och tjänsten kunde inte växa. Det hade varit lätt att hålla fast vid den, för den sålde ju. I stället tog vi vårt svåraste beslut hittills: att pausa tjänsten och bygga om den från grunden. Det tog månader, och det gav oss den viktigaste lärdomen vi tar med in i Loopa.",
     ],
     lesson:
-      "Vår första lösning är bara en gissning, och det är marknaden som ger svaret. Vårt jobb är att lyssna på det svaret, inte att försvara gissningen.",
+      "Vår första lösning är bara en gissning. Svaret kommer från marknaden, och vårt jobb är att lyssna på det, inte att försvara gissningen.",
   },
   vision: {
-    heading: "Framtidsvision",
-    body: "Vi vill bygga bolag som gör det hållbara valet till det enkla valet, gång på gång, tills det blir standard. Loopa är vårt första bevis på att det går: om fem år vill vi äga standarden för skickbedömning och prisrekommendation – det som gör det lika tryggt och enkelt att handla begagnat som nytt.",
+    heading: "Dit vi är på väg",
+    body: "Vi vill bygga bolag som gör det hållbara valet till det enkla, gång på gång, tills det är standard. Loopa är det första beviset. Om fem år vill vi äga standarden för skickbedömning och prisrekommendation, det som gör det lika tryggt och enkelt att handla begagnat som nytt.",
   },
   quoteLine1: "Framtiden finns inte i fler fabriker,",
   quoteAccent: "den finns i det vi redan har.",
@@ -126,7 +127,7 @@ const SV: Innehall = {
   ],
   advisors: {
     heading: "Rådgivare",
-    body: "Vi har stöd av erfarna ledare inom AI, teknik, entreprenörskap, investeringar, varumärke och digitala industrier.",
+    body: "Bakom oss står erfarna ledare inom AI, teknik, entreprenörskap, investeringar, varumärke och digitala industrier.",
   },
 };
 
@@ -136,19 +137,19 @@ const EN: Innehall = {
   titleLine1: "We make the sustainable choice",
   titleAccent: "the easy choice.",
   intro:
-    "Loopa started as Vips UF – three high-school students who wanted to understand why so much perfectly usable stuff never gets resold. Today it is a live service: you photograph the furniture, AI does the rest.",
+    "Loopa started as the student company Vips: three high-school students who wanted to know why so much perfectly usable stuff never gets resold. Today it is a live service, across all of Sweden. You photograph the furniture, AI does the rest.",
   meetFounders: "Meet the founders",
   cta: "Contact us",
   stats: [
-    { value: "210", icon: "🚪", label: "doors we knocked on in Nynäshamn" },
-    { value: "10 Mt", icon: "🛋️", label: "of furniture thrown away in the EU every year" },
-    { value: "2 × 2nd", icon: "🏆", label: "UF Company & Innovation of the Year, UF national finals" },
+    { value: "210", icon: "🚪", label: "doors in Nynäshamn. That’s where the idea was born" },
+    { value: "10 Mt", icon: "🛋️", label: "of furniture thrown away in the EU every year, most of it perfectly usable" },
+    { value: "2 × 2nd", icon: "🏆", label: "in UF Company of the Year and Innovation of the Year, UF national finals" },
   ],
   why: {
-    heading: "Why this idea",
+    heading: "Why Loopa exists",
     paragraphs: [
-      "In the summer of 2024, Isac and Benjamin knocked on 210 doors in Nynäshamn to help people sell things they no longer used. Almost everyone had something they wanted to sell, yet almost no one did. It wasn’t the price or the will that stopped them – it was the hassle: taking photos, writing a listing, answering questions, borrowing a trailer and giving up a weekend.",
-      "Furniture is the worst. Every year the EU throws away 10 million tonnes, most of it perfectly usable – not because it’s broken, but because selling it takes a whole weekend. We don’t think the answer is for people to buy less, but to make the sustainable choice the easy choice.",
+      "In the summer of 2024, Isac and Benjamin walked around Nynäshamn and knocked on 210 doors. The offer: we’ll sell the things you don’t use, for you. Almost everyone had something they wanted gone. Almost no one had done anything about it. It wasn’t the price, and it wasn’t the will. It was the hurdle: take photos, write a listing, answer questions, borrow a trailer, give up a weekend.",
+      "Furniture is the worst. The EU throws away 10 million tonnes every year and most of it is perfectly good. Not because it’s broken, but because selling it takes a whole weekend. We don’t think people should buy less. We think the sustainable choice should be the easy one.",
     ],
     highlight: "You photograph the furniture, AI does the rest.",
     closing: "That’s the problem we can’t let go of.",
@@ -176,17 +177,17 @@ const EN: Innehall = {
       "We do different things with the same problem: one wants to understand it, one wants to test his way to the answer, one finds a way around when there isn’t one. What we share is that we’re drawn to problems that really matter. Furniture thrown away instead of resold is one of them.",
   },
   decision: {
-    heading: "The decision that shaped us",
+    heading: "The hardest decision",
     paragraphs: [
-      "During our UF year we took Vips UF from idea to a working service and finished second in both UF Company of the Year and Innovation of the Year at the national finals. The road there was full of do-overs. We changed the service several times based on customer feedback, and the biggest change was scrapping the idea of yet another marketplace. People didn’t want more places to sell – they just wanted selling to be smoother. So we built a selling tool on top of the marketplaces that already exist.",
-      "But almost everything was still done by hand, and the service couldn’t grow. It would have been easy to hold on to it – it was selling, after all. Instead we made our hardest decision yet: to pause the service and rebuild it from the ground up. It took months, but it cemented the most important lesson we bring into Loopa.",
+      "During our UF year we took Vips from idea to a working service and finished second in both UF Company of the Year and Innovation of the Year at the national finals. The road there was full of do-overs. We changed the service several times based on customer feedback, and the biggest change was scrapping the idea of yet another marketplace. People didn’t want more places to sell. They wanted selling to be smoother. So we built a selling tool on top of the marketplaces that already exist.",
+      "But almost everything was still done by hand, and the service couldn’t grow. It would have been easy to hold on to it, since it was selling. Instead we made our hardest decision yet: to pause the service and rebuild it from the ground up. It took months, and it gave us the most important lesson we bring into Loopa.",
     ],
     lesson:
-      "Our first solution is just a guess, and the market gives the answer. Our job is to listen to that answer, not to defend the guess.",
+      "Our first solution is just a guess. The answer comes from the market, and our job is to listen to it, not to defend the guess.",
   },
   vision: {
-    heading: "Vision",
-    body: "We want to build companies that make the sustainable choice the easy choice, again and again, until it becomes the norm. Loopa is our first proof that it can be done: in five years we want to own the standard for condition grading and price recommendation – what makes buying secondhand as safe and simple as buying new.",
+    heading: "Where we’re headed",
+    body: "We want to build companies that make the sustainable choice the easy one, again and again, until it’s the norm. Loopa is the first proof. In five years we want to own the standard for condition grading and price recommendation, what makes buying secondhand as safe and simple as buying new.",
   },
   quoteLine1: "The future isn’t in more factories,",
   quoteAccent: "it’s in what we already have.",
@@ -196,7 +197,7 @@ const EN: Innehall = {
   ],
   advisors: {
     heading: "Advisors",
-    body: "We are supported by experienced leaders in AI, technology, entrepreneurship, investing, brand and digital industries.",
+    body: "Behind us are experienced leaders in AI, technology, entrepreneurship, investing, brand and digital industries.",
   },
 };
 

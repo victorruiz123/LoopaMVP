@@ -9,8 +9,8 @@ import type { Translation } from "../translations";
  */
 export const FLOW: Record<string, Translation> = {
   // ---- startsidan ----
-  "Möbler i Stockholm": { en: "Furniture in Stockholm", fr: "Meubles à Stockholm" },
-  "Loopa AI · Möbler i Stockholm": { en: "Loopa AI · Furniture in Stockholm", fr: "Loopa AI · Meubles à Stockholm" },
+  "Möbler i Sverige": { en: "Furniture in Sweden", fr: "Meubles en Suède" },
+  "Loopa AI · Möbler i Sverige": { en: "Loopa AI · Furniture in Sweden", fr: "Loopa AI · Meubles en Suède" },
   Låt: { en: "Let", fr: "Laissez" },
   "sälja din möbel.": { en: "sell your furniture.", fr: "vendre votre meuble." },
   "Som kund hos {partner} säljer du utan avgift – Loopa tar 0 kr. Filma möbeln, så skriver vi annonsen, sätter priset och säljer den åt dig.": {

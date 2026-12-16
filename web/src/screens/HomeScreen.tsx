@@ -445,7 +445,7 @@ export default function HomeScreen({
         {/* Adressen står här och inte bara i villkoren: den som undrar något som sidan inte svarar
             på ska hitta ett sätt att fråga utan att leta. */}
         <span className="home-fot-kontakt">
-          <span className="home-fot-ort">{t("Loopa AI · Möbler i Stockholm")}</span>
+          <span className="home-fot-ort">{t("Loopa AI · Möbler i Sverige")}</span>
           <a className="home-fot-mail" href="mailto:info@loopa.nu">
             info@loopa.nu
           </a>
