@@ -21,7 +21,7 @@ const prompts = await import("../server/src/serpapi/prompts.js");
 const render = await import("../server/src/serpapi/render.js");
 const ext = await import("../server/src/externalImages.js");
 const ctype = await import("../server/src/candidateType.js");
-const { http, serpApiSearch, SerpApiError } = await import("../server/src/serpapi/client.js");
+const { http, serpApiSearch, SerpApiError, serpApiKey, glomSlutNycklar } = await import("../server/src/serpapi/client.js");
 const session = await import("../server/src/serpapi/session.js");
 const aimode = await import("../server/src/serpapi/aimode.js");
 
@@ -503,6 +503,42 @@ test("5xx och 429 försöks en gång till; 4xx aldrig", async () => {
   }) as typeof fetch;
   await assert.rejects(() => serpApiSearch({ engine: "google_images", q: "x" }), /400/);
   assert.equal(n, 1);
+});
+
+test("reservnyckeln tas när SerpApi säger att sökningarna är slut, och den slutna hoppas sedan över", async () => {
+  const RESERV = "reserv-nyckel-som-aldrig-far-synas-7c1d";
+  const old = process.env.SERPAPI_BACKUP_KEYS;
+  process.env.SERPAPI_BACKUP_KEYS = ` ${RESERV} , ${KEY}`;
+  glomSlutNycklar();
+  try {
+    const anvanda: string[] = [];
+    http.fetch = (async (input: unknown) => {
+      const k = new URL(String(input)).searchParams.get("api_key")!;
+      anvanda.push(k);
+      return k === KEY ? new Response(JSON.stringify({ error: "Your account has run out of searches." }), { status: 429 }) : new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }) as typeof fetch;
+    assert.deepEqual(await serpApiSearch({ engine: "google_images", q: "x" }), { ok: true });
+    assert.deepEqual(anvanda, [KEY, RESERV], "inget omförsök med den slutna nyckeln, direkt till reserven");
+    assert.equal(serpApiKey(), RESERV);
+    await serpApiSearch({ engine: "google_images", q: "y" });
+    assert.deepEqual(anvanda, [KEY, RESERV, RESERV], "den slutna nyckeln prövas inte igen i onödan");
+    // Alla slut: felet kommer fram, utan någon nyckel i texten.
+    glomSlutNycklar();
+    anvanda.length = 0;
+    http.fetch = (async (input: unknown) => {
+      anvanda.push(new URL(String(input)).searchParams.get("api_key")!);
+      return new Response(JSON.stringify({ error: "Your account has run out of searches." }), { status: 429 });
+    }) as typeof fetch;
+    await assert.rejects(
+      () => serpApiSearch({ engine: "google_images", q: "x" }),
+      (e: Error) => e instanceof SerpApiError && /429/.test(e.message) && !e.message.includes(KEY) && !e.message.includes(RESERV),
+    );
+    assert.deepEqual(anvanda, [KEY, RESERV]);
+  } finally {
+    if (old === undefined) delete process.env.SERPAPI_BACKUP_KEYS;
+    else process.env.SERPAPI_BACKUP_KEYS = old;
+    glomSlutNycklar();
+  }
 });
 
 test("dagstaket stoppar sökningarna innan de går iväg", async () => {
