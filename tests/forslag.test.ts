@@ -88,15 +88,15 @@ test("forslagLista: länken hör bara till det namn den pekar på, och förslag 
   assert.deepEqual(f.avvisade, []);
 });
 
-test("forslagLista: högst fyra kort; namn som inte ryms noteras så att deras sidor ändå inte lånas", () => {
+test("forslagLista: högst tre kort; namn som inte ryms noteras så att deras sidor ändå inte lånas", () => {
   const alt = [
     { model: "Vaxholm", why: null, confidence: "low", sourceUrl: null },
     { model: "Portofino", why: null, confidence: "low", sourceUrl: null },
     { model: "Stockholm / Stockholm Premium", why: null, confidence: "low", sourceUrl: null },
   ];
   const l = E.forslagLista("Djursholm", "high", alt, LANKAR, "SoffaDirekt", SVAR);
-  assert.deepEqual([l.model, ...l.alternatives.map((a) => a.model)], ["Djursholm", "Vaxholm", "Portofino", "Stockholm"]);
-  assert.deepEqual(l.avvisade, ["Stockholm Premium"]);
+  assert.deepEqual([l.model, ...l.alternatives.map((a) => a.model)], ["Djursholm", "Vaxholm", "Portofino"]);
+  assert.deepEqual(l.avvisade, ["Stockholm", "Stockholm Premium"]);
 });
 
 test("langreSyskon och namnerSyskon: 'Stockholm Premium' är ett syskon till 'Stockholm', inte tvärtom; sökvägar och filnamn räknas", () => {
@@ -129,9 +129,9 @@ test("frågan till AI-läget säger EN modell per förslag, storleken i namnet o
   const fraga = P.PROMPT("SoffaDirekt", "soffa");
   assert.ok(fraga.endsWith(P.FORSLAGSREGLER), "meningarna står sist, efter de uppmätta delarna");
   assert.ok(fraga.includes(P.EN_MODELL_PER_FORSLAG) && fraga.includes(P.STORLEK_I_NAMNET));
-  assert.ok(fraga.startsWith("Soffan på dessa bilder är från SoffaDirekt. Ge 4 förslag på vilka SoffaDirekt soffor den kan vara, den mest sannolika först"), "de uppmätta delarna är orörda");
-  // Storleken: diameter, antal sitsar och bredd ska stå i förslagets namn, och flera storlekar av samma modell får dela de fyra platserna.
-  assert.ok(P.STORLEK_I_NAMNET.includes("Välj själv de fyra förslag du tror mest på"));
+  assert.ok(fraga.startsWith("Soffan på dessa bilder är från SoffaDirekt. Ge 3 förslag på vilka SoffaDirekt soffor den kan vara, den mest sannolika först"), "de uppmätta delarna är orörda");
+  // Storleken: diameter, antal sitsar och bredd ska stå i förslagets namn, och flera storlekar av samma modell får dela de tre platserna.
+  assert.ok(P.STORLEK_I_NAMNET.includes("Välj själv de tre förslag du tror mest på"));
   assert.ok(P.STORLEK_I_NAMNET.includes("diametrar") && P.STORLEK_I_NAMNET.includes("antal sitsar") && P.STORLEK_I_NAMNET.includes("bredder"));
   assert.ok(P.STORLEK_I_NAMNET.includes('"Zyl Puff Ø70 cm"') && P.STORLEK_I_NAMNET.includes('"Djursholm 3-sits"') && P.STORLEK_I_NAMNET.includes('"Impulse (Bred)"'));
   assert.ok(P.STORLEK_I_NAMNET.includes("osäker på vilken storlek") && P.STORLEK_I_NAMNET.includes("flera storlekar av samma modell"));
@@ -207,11 +207,10 @@ test("två rubriker blir två kort med var sitt namn, och syskonspärren skiljer
   const l = E.forslagLista("Djursholm", "high", [
     { model: "Stockholm", why: null, confidence: "low", sourceUrl: LANKAR[2] },
     { model: "Stockholm Premium", why: null, confidence: "low", sourceUrl: LANKAR[1] },
-    { model: "Vaxholm", why: null, confidence: "low", sourceUrl: LANKAR[0] },
   ], LANKAR, "SoffaDirekt", SVAR_TVA_RUBRIKER);
-  assert.deepEqual([l.model, ...l.alternatives.map((a) => a.model)], ["Djursholm", "Stockholm", "Stockholm Premium", "Vaxholm"]);
-  assert.deepEqual(l.alternatives.map((a) => a.sourceUrl), [LANKAR[2], LANKAR[1], LANKAR[0]]);
-  const kort = ["Djursholm", "Stockholm", "Stockholm Premium", "Vaxholm"];
+  assert.deepEqual([l.model, ...l.alternatives.map((a) => a.model)], ["Djursholm", "Stockholm", "Stockholm Premium"]);
+  assert.deepEqual(l.alternatives.map((a) => a.sourceUrl), [LANKAR[2], LANKAR[1]]);
+  const kort = ["Djursholm", "Stockholm", "Stockholm Premium"];
   assert.deepEqual(F.langreSyskon("Stockholm", kort), ["Stockholm Premium"]);
   // Varje korts rubrik och status hittas var för sig.
   assert.equal(F.utgangenFor(SVAR_TVA_RUBRIKER, "Djursholm"), true);
@@ -222,7 +221,7 @@ test("översättningens namnregel: modellfältet är namnet PLUS storleken (sits
   const sys = E.oversattning(SVAR_TVA_RUBRIKER).system;
   assert.ok(sys.includes('"2. Stockholm 3-sits soffa Velvet Edition" → "Stockholm 3-sits"'), "tyget (Velvet Edition) lämnas ut men storleken står kvar");
   assert.ok(sys.includes('"3. Stockholm Premium 3-sitssoffa" → "Stockholm Premium 3-sits"'));
-  assert.ok(sys.includes('"1. Zyl Puff Ø70 cm" → "Zyl Puff Ø70 cm"') && sys.includes('"4. Sits Impulse Bred fåtölj" → "Impulse (Bred)"'));
+  assert.ok(sys.includes('"1. Zyl Puff Ø70 cm" → "Zyl Puff Ø70 cm"') && sys.includes('"3. Sits Impulse Bred fåtölj" → "Impulse (Bred)"'));
   assert.ok(sys.includes("Anger rubriken ingen storlek skriver du ingen") && sys.includes("byt aldrig storlek"));
 });
 
@@ -294,8 +293,8 @@ test("forslagLista: tre diametrar av samma modell blir tre kort, inte ett — br
     "Bolia",
     SVAR_PUFF,
   );
-  assert.deepEqual([l.model, ...l.alternatives.map((a) => a.model)], ["Zyl Puff Ø70 cm", "Zyl Puff Ø50 cm", "Zyl Puff Ø90 cm", "Grace Puff"]);
-  assert.deepEqual(l.avvisade, []);
+  assert.deepEqual([l.model, ...l.alternatives.map((a) => a.model)], ["Zyl Puff Ø70 cm", "Zyl Puff Ø50 cm", "Zyl Puff Ø90 cm"]);
+  assert.deepEqual(l.avvisade, ["Grace Puff"]);
   // Samma modell i olika storlekar är inga syskon: ingen storlek får en bild att avvisas för att en annan storlek nämns.
   const kort = [l.model, ...l.alternatives.map((a) => a.model)];
   assert.deepEqual(F.langreSyskon("Zyl Puff Ø70 cm", kort), []);

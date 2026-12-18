@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { PriceEstimate, PriceLadder } from "../types";
 import { savePricePlan } from "../api";
 import { formatSek } from "../lib/price";
@@ -36,14 +36,18 @@ export default function PriceLadderPicker({
   jobId,
   price,
   initial,
+  onSaved,
 }: {
   jobId: string;
   price: PriceEstimate;
   initial: PriceLadder | null;
+  /** Spannet nådde servern. Den som ritar säljknappen läser då om vad annonsen går ut med. */
+  onSaved?: () => void;
 }) {
   const t = useT();
   const { lang } = useLang();
   const bounds = useMemo(() => ladderBounds(price), [price]);
+  const scale = useMemo(() => ladderScale(price, bounds), [price, bounds]);
 
   const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
   const suggested = roundToRung(price.default ?? bounds.min);
@@ -70,15 +74,38 @@ export default function PriceLadderPicker({
     initial ? `${initial.startPrice}:${initial.floorPrice}:${clampWeeklyDropPct(initial.weeklyDropPct * 100)}` : null,
   );
 
+  /**
+   * Beskedet när ett inskrivet pris hamnade utanför gränserna och drogs tillbaka (reglaget kan inte gå dit, men fältet kan skrivas i). Aldrig tyst: den som skriver 9 000 och ser 1 120 ska veta varför.
+   * Gränserna är desamma som servern avvisar (lib/priceLimits.ts), så ett pris som visas här går också att spara.
+   */
+  const [startNote, setStartNote] = useState<string | null>(null);
+  const [floorNote, setFloorNote] = useState<string | null>(null);
+
   const setStartPrice = (value: number) => {
     const next = clamp(value, bounds.min, bounds.max);
+    setStartNote(
+      value > bounds.max
+        ? t("Högsta pris för den här möbeln är {pris}. Sätter man priset högre än så blir det sällan sålt.", { pris: formatSek(bounds.max) })
+        : value < bounds.min
+          ? t("Lägsta pris för den här möbeln är {pris}.", { pris: formatSek(bounds.min) })
+          : null,
+    );
     setStart(next);
     // Golvet är alltid ett tak för sig självt. Drar man ner startpriset under det följer det med i
     // stället för att lämna ett spann som inte går att sänka igenom.
     if (next < floor) setFloor(next);
   };
 
-  const setFloorPrice = (value: number) => setFloor(clamp(value, bounds.min, Math.min(start, bounds.max)));
+  const setFloorPrice = (value: number) => {
+    setFloorNote(
+      value < bounds.min
+        ? t("Lägsta pris för den här möbeln är {pris}. Går man lägre blir försäljningen knappt värd att göra.", { pris: formatSek(bounds.min) })
+        : value > start
+          ? t("Lägsta priset kan inte vara högre än startpriset.")
+          : null,
+    );
+    setFloor(clamp(value, bounds.min, Math.min(start, bounds.max)));
+  };
   const setDropPct = (value: number) => setPct(clampWeeklyDropPct(value));
 
   useEffect(() => {
@@ -91,12 +118,14 @@ export default function PriceLadderPicker({
         saved.current = signature;
         setStatus("saved");
         setError(null);
+        onSaved?.();
       } catch (err) {
         setStatus("error");
         setError(err instanceof Error ? err.message : String(err));
       }
     }, 500);
     return () => window.clearTimeout(timer);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobId, start, floor, pct]);
 
   const rungs = ladderRungs(start, floor, pct / 100);
@@ -104,7 +133,7 @@ export default function PriceLadderPicker({
   const floorDate = new Date(Date.now() + weeks * 7 * 24 * 60 * 60 * 1000);
 
   return (
-    <section className="ladder-card">
+    <section className="ladder-card" style={{ "--ladder-gradient": scale.gradient } as CSSProperties}>
       <div className="price-panel-head">{t("Ditt prisspann")}</div>
       {/* Spannet är priset på MÖBELN. Hemleveransen läggs på först när annonsen går upp — beloppet
           står i säljsteget, där det kommer från servern. Att upprepa det här skulle betyda
@@ -115,23 +144,42 @@ export default function PriceLadderPicker({
           { andel: pct },
         )}
       </p>
+      {/* Gränserna sägs i klartext innan någon drar i något: vi vill att möbeln blir såld, så högsta priset är ett tak och inte ett förslag. */}
+      <p className="muted small ladder-limits">
+        {t("För att din möbel ska bli såld kan du välja mellan {min} och {max}.", { min: formatSek(bounds.min), max: formatSek(bounds.max) })}
+      </p>
 
       <div className="ladder-row">
         <div className="ladder-row-head">
-          <span className="ladder-row-label">{t("Startpris")}</span>
-          <AmountField label={t("Startpris")} value={start} unit="kr" normalize={roundToRung} onCommit={setStartPrice} />
+          <span className="ladder-row-label">{t("Högsta pris (startpris)")}</span>
+          <AmountField label={t("Högsta pris (startpris)")} value={start} unit="kr" normalize={roundToRung} onCommit={setStartPrice} />
         </div>
-        <input
-          className="ladder-slider ladder-slider-start"
-          type="range"
-          min={bounds.min}
-          max={bounds.max}
-          step={bounds.step}
-          value={start}
-          aria-label={t("Startpris")}
-          onChange={(e) => setStartPrice(Number(e.target.value))}
-        />
-        <p className="ladder-hint">{t("Prismotorns förslag: {pris}", { pris: formatSek(suggested) })}</p>
+        <div className="ladder-track">
+          <input
+            className="ladder-slider ladder-slider-start"
+            type="range"
+            min={bounds.min}
+            max={bounds.max}
+            step={bounds.step}
+            value={start}
+            aria-label={t("Högsta pris (startpris)")}
+            onChange={(e) => setStartPrice(Number(e.target.value))}
+          />
+          <LadderTicks marks={scale.marks} />
+        </div>
+        {/* Skalan läses från vänster: lågt pris är grönt och går snabbt, högt pris är rött och tar tid. Högra änden är taket. */}
+        <div className="ladder-scale" aria-hidden="true">
+          <span>{t("säljs snabbt")}</span>
+          <span>{t("säljs långsamt")}</span>
+        </div>
+        <p className="ladder-hint">
+          {price.method === "ai"
+            ? t("Rekommenderat pris: {pris}", { pris: formatSek(suggested) })
+            : t("Prismotorns förslag: {pris}", { pris: formatSek(suggested) })}
+          {" · "}
+          {t("Högsta möjliga: {pris}", { pris: formatSek(bounds.max) })}
+        </p>
+        {startNote && <p className="ladder-note" role="status">{startNote}</p>}
       </div>
 
       <div className="ladder-row">
@@ -139,17 +187,31 @@ export default function PriceLadderPicker({
           <span className="ladder-row-label">{t("Lägsta pris")}</span>
           <AmountField label={t("Lägsta pris")} value={floor} unit="kr" normalize={roundToRung} onCommit={setFloorPrice} />
         </div>
-        <input
-          className="ladder-slider ladder-slider-floor"
-          type="range"
-          min={bounds.min}
-          max={bounds.max}
-          step={bounds.step}
-          value={floor}
-          aria-label={t("Lägsta pris")}
-          onChange={(e) => setFloorPrice(Number(e.target.value))}
-        />
-        <p className="ladder-hint">{t("Säljs snabbt vid {pris}", { pris: formatSek(fastSale) })}</p>
+        <div className="ladder-track">
+          <input
+            className="ladder-slider ladder-slider-floor"
+            type="range"
+            min={bounds.min}
+            max={bounds.max}
+            step={bounds.step}
+            value={floor}
+            aria-label={t("Lägsta pris")}
+            onChange={(e) => setFloorPrice(Number(e.target.value))}
+          />
+          {/* Golvet kan inte ligga över startpriset: den delen av skalan skuggas, så att man ser var gränsen går. */}
+          {start < bounds.max && <span className="ladder-blocked" style={{ left: thumbCenter(start, bounds) }} aria-hidden="true" />}
+          <LadderTicks marks={scale.marks} />
+        </div>
+        <div className="ladder-scale" aria-hidden="true">
+          <span>{t("säljs snabbt")}</span>
+          <span>{t("säljs långsamt")}</span>
+        </div>
+        <p className="ladder-hint">
+          {t("Säljs snabbt vid {pris}", { pris: formatSek(fastSale) })}
+          {" · "}
+          {t("Lägsta möjliga: {pris}", { pris: formatSek(bounds.min) })}
+        </p>
+        {floorNote && <p className="ladder-note" role="status">{floorNote}</p>}
       </div>
 
       {/* Takten. Samma reglage som priserna, så att de tre läses som en och samma plan: var den
@@ -217,6 +279,51 @@ export default function PriceLadderPicker({
               : " "}
       </p>
     </section>
+  );
+}
+
+/**
+ * Skalan under reglagen: var på spannet de tre förslagen ligger, och färgen som går från grönt (säljs
+ * snabbt, till vänster) via gult till rött (säljs långsamt, till höger).
+ *
+ * Färgstoppen sitter där förslagen sitter, inte på 0/50/100 %: grönt ska gälla till och med det låga
+ * förslaget och rött från och med det höga, så att färgen på reglaget säger samma sak som siffrorna
+ * ovanför. Utanför förslagen (reglaget går längre åt båda håll, se ladderBounds) står färgen still.
+ */
+function ladderScale(
+  price: PriceEstimate,
+  bounds: { min: number; max: number },
+): { gradient: string; marks: Array<{ key: string; pos: number }> } {
+  const mid = price.default ?? 1000;
+  const low = price.low ?? Math.round(mid * 0.7);
+  const high = price.high ?? Math.round(mid * 1.3);
+  const span = Math.max(1, bounds.max - bounds.min);
+  const at = (value: number) => Math.min(100, Math.max(0, ((value - bounds.min) / span) * 100));
+  const [l, m, h] = [at(low), at(mid), at(high)];
+  return {
+    gradient: `linear-gradient(90deg, var(--green) 0%, var(--green) ${l}%, var(--amber) ${m}%, var(--danger) ${h}%, var(--danger) 100%)`,
+    marks: [
+      { key: "low", pos: l },
+      { key: "default", pos: m },
+      { key: "high", pos: h },
+    ],
+  };
+}
+
+/** Var reglagets knapp har sin mitt för ett värde, som ett CSS-mått. Knappen är 24 px: mitten rör sig mellan 12 px från vänsterkanten och 12 px från högerkanten, inte mellan kanterna. */
+function thumbCenter(value: number, bounds: { min: number; max: number }): string {
+  const pos = Math.min(100, Math.max(0, ((value - bounds.min) / Math.max(1, bounds.max - bounds.min)) * 100));
+  return `calc(${pos}% + ${12 - pos * 0.24}px)`;
+}
+
+/** Tre små streck under reglaget där förslagen ligger. Reglagets knapp är 24 px: strecken följer knappens mitt, inte kanten. */
+function LadderTicks({ marks }: { marks: Array<{ key: string; pos: number }> }) {
+  return (
+    <span className="ladder-ticks" aria-hidden="true">
+      {marks.map((m) => (
+        <i key={m.key} className={`ladder-tick ladder-tick-${m.key}`} style={{ left: `calc(${m.pos}% + ${12 - m.pos * 0.24}px)` }} />
+      ))}
+    </span>
   );
 }
 

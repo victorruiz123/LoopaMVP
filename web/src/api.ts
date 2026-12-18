@@ -93,6 +93,16 @@ export async function ensureGuest(): Promise<void> {
 let memoryGuest: string | null = null;
 const guestToken = () => readGuestToken() ?? memoryGuest;
 
+/** Glömmer den lagrade gästtoken (servern nekade den): nästa anrop hämtar en ny gäst. */
+function forgetGuest(): void {
+  try {
+    localStorage.removeItem(GUEST_KEY);
+  } catch {
+    // Ingen lagring att städa.
+  }
+  memoryGuest = null;
+}
+
 /** Säljaren har nu ett konto: gästens jobb flyttas dit, och gästtoken slängs. */
 export async function claimGuestJobs(): Promise<void> {
   const guest = guestToken();
@@ -121,7 +131,22 @@ async function setAuthHeader(headers: Headers): Promise<void> {
 export async function authFetch(input: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   await setAuthHeader(headers);
-  const res = await fetch(input, { ...init, headers });
+  let res = await fetch(input, { ...init, headers });
+  /**
+   * En GÄST vars token servern nekar: tokenen har gått ut, eller servern har bytt nyckel (en omstart utan fast MEDIA_COOKIE_SECRET, eller en ny hemlighet i drift). Utan det här
+   * ligger den lagrade tokenen kvar i webbläsaren och varje anrop får 401 för alltid — "SerpApi AV, servern svarade 401". Ett nytt gästpass och ETT nytt försök; jobb som ägdes av
+   * det gamla passet är ändå onåbara (servern känner inte igen det).
+   */
+  if (res.status === 401 && !headers.has("Authorization") && headers.has("x-loopa-guest")) {
+    // En 401 kan också betyda "den här vägen kräver konto" — då är gästen giltig och får inte slängas. /api/session släpper in varje giltig gäst: nekar den också är det tokenen som är fel.
+    const prov = await fetch("/api/session", { method: "POST", headers: { "x-loopa-guest": headers.get("x-loopa-guest") as string } }).catch(() => null);
+    if (prov && prov.status === 401) {
+      forgetGuest();
+      const igen = new Headers(init.headers);
+      await setAuthHeader(igen);
+      res = await fetch(input, { ...init, headers: igen });
+    }
+  }
   /**
    * 401 här betyder att token fanns och såg giltig ut för klienten, men fick nej av Supabase — en
    * session som återkallats någon annanstans, till exempel av en utloggning på en annan enhet

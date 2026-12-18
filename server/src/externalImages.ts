@@ -26,6 +26,8 @@ export interface GoogleImageRow {
    */
   source?: string;
   page?: string;
+  /** Originalbildens adress (SerpApi); steg C prövar den före miniatyren. */
+  original?: string;
 }
 
 const norm = (s: string): string => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
@@ -80,6 +82,8 @@ export function pickReferenceRows(rows: unknown, model: string, brand: string, p
   // Titeln nämner modellen, inte dess storlek: "Zyl Puff Ø70 cm" letar efter "Zyl Puff" (storlek.ts). Storleken avgör utförandegrinden (sitsar) och namnet på kortet, inte titeln.
   const m = ` ${norm(basnamn(model))} `;
   if (m.trim() === "") return [];
+  // Ord i kortets namn utöver basnamnet ("Xl" i "Valen (285 cm) Xl") som en titel kan bekräfta: ger försteg, men stänger inget ute.
+  const extraOrd = norm(model).split(" ").filter((o) => /^[a-z]{2,}$/.test(o) && o !== "cm" && o !== "mm" && !m.includes(` ${o} `));
   const b = norm(brand);
   const fam = typfamilj(productType);
   const seen = new Set<string>();
@@ -135,6 +139,8 @@ export function pickReferenceRows(rows: unknown, model: string, brand: string, p
     if (fam && bekraftarTyp(altKat, fam)) score += 3;
     // Titeln säger undertypen ("NORDVIKEN barstol"): bästa tänkbara bevis före bildkontrollen, och en rad som bara säger "stol" ligger efter.
     if (undertyp && namnerUndertyp(alt, undertyp)) score += 6;
+    // Titeln säger också kortets storleksord ("Valen Soffa XL" för "Valen (285 cm) Xl"): rätt variant går före en titel som bara säger modellen.
+    if (extraOrd.length > 0 && extraOrd.every((o) => ` ${norm(alt)} `.includes(` ${o} `))) score += 5;
     // En titel som nämner flera typer ("Sofas, Armchairs and Corner Groups") är en kollektionssida: bilden kan vara vilken som helst av dem, så den som säger EN typ går före.
     if (familjerI(altKat).size > 1) score -= 3;
     const marketplace = arMarknadsplats(alt) || (harKalla && MARKNADSPLATS.test(kalla));

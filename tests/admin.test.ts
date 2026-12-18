@@ -82,6 +82,29 @@ test("kakor utfärdade före adminpanelen gäller vidare, som vanliga användare
   assert.equal(identity?.isAdmin, false);
 });
 
+test("MEDIA_COOKIE_NAME: två servrar på samma värd (olika portar) skriver inte över varandras bildkaka", async () => {
+  // Kakor delas mellan portar på localhost. Med samma namn skrev den sist inlästa sidans server över den andras kaka, och den första serverns bilder svarade 401.
+  const fore = process.env.MEDIA_COOKIE_NAME;
+  try {
+    process.env.MEDIA_COOKIE_NAME = "loopa_media_5192";
+    const egen = issueMediaCookie("user-9", false);
+    assert.match(egen, /^loopa_media_5192=/);
+    assert.equal((await identityFromRequest(request(cookieValue(egen))))?.id, "user-9");
+    // En kaka med standardnamnet — den andra serverns — lämnas orörd och godtas inte som vår.
+    delete process.env.MEDIA_COOKIE_NAME;
+    const annans = cookieValue(issueMediaCookie("user-8", false));
+    process.env.MEDIA_COOKIE_NAME = "loopa_media_5192";
+    assert.equal(await identityFromRequest(request(`${annans}; ${cookieValue(egen)}`)).then((i) => i?.id), "user-9", "båda kakorna i samma huvud: vår läses, den andras ignoreras");
+    assert.equal(await identityFromRequest(request(annans)), null);
+    // Ett konstigt namn faller tillbaka på standardnamnet i stället för att skriva ett trasigt Set-Cookie-huvud.
+    process.env.MEDIA_COOKIE_NAME = "a b;c";
+    assert.match(issueMediaCookie("user-9", false), /^loopa_media=/);
+  } finally {
+    if (fore === undefined) delete process.env.MEDIA_COOKIE_NAME;
+    else process.env.MEDIA_COOKIE_NAME = fore;
+  }
+});
+
 test("kakan legitimerar bara läsning — inte ens en admins", async () => {
   const value = cookieValue(issueMediaCookie("user-1", false, true));
   assert.equal(await identityFromRequest(request(value, "POST")), null);

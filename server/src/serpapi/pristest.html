@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Prisprov – Loopa</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --ink: #1d2320; --muted: #5d6762; --soft: #8a948f; --line: #dde3df; --bg: #f4f6f4; --card: #ffffff; --field: #eef1ef;
+    --green: hsl(142 45% 38%); --green-dark: hsl(142 48% 27%); --green-light: hsl(140 40% 94%);
+    --amber: hsl(38 80% 48%); --red: hsl(4 68% 50%); --red-dark: hsl(4 62% 40%); --red-light: hsl(8 70% 95%);
+    --accent: #1d2320;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 22px 16px 80px; display: flex; flex-direction: column; gap: 16px; }
+  h1 { margin: 0; font-size: 24px; letter-spacing: -0.02em; }
+  h2 { margin: 0 0 10px; font-size: 16px; }
+  p { margin: 0; }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; }
+  .card { background: var(--card); border-radius: 14px; padding: 18px; box-shadow: 0 1px 2px rgba(0,0,0,.06), 0 4px 14px rgba(0,0,0,.04); }
+  .top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; }
+  .counter { font-size: 13px; color: var(--muted); }
+  .warn { background: #fff7e0; border: 1px solid #f0dc9a; color: #5b4608; border-radius: 10px; padding: 9px 12px; font-size: 13px; }
+  form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .full { grid-column: 1 / -1; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  input[type=text], input[type=number], select, textarea {
+    font: inherit; font-weight: 400; color: var(--ink); background: var(--field); border: 1px solid transparent; border-radius: 9px; padding: 9px 11px; width: 100%;
+  }
+  textarea { min-height: 76px; resize: vertical; }
+  input[type=text]:focus, input[type=number]:focus, select:focus, textarea:focus { outline: 2px solid var(--ink); outline-offset: 1px; background: #fff; }
+  .check { flex-direction: row; align-items: center; gap: 8px; font-weight: 500; }
+  .check input { width: 18px; height: 18px; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 10px; padding: 10px 16px; cursor: pointer; background: var(--field); color: var(--ink); }
+  button.primary { background: var(--ink); color: #fff; }
+  button:disabled { opacity: .5; cursor: progress; }
+  button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .examples { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .examples button { padding: 5px 10px; font-size: 13px; font-weight: 500; }
+  .status { font-size: 14px; min-height: 22px; }
+  .status.err { color: var(--red-dark); }
+
+  .prices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .chip { border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+  .chip b { font-size: 24px; letter-spacing: -0.03em; line-height: 1.1; }
+  .chip span { font-size: 12px; font-weight: 600; }
+  .chip.fast { background: var(--green-light); color: var(--green-dark); }
+  .chip.rec { background: var(--ink); color: #fff; }
+  .chip.rec b { font-size: 30px; }
+  .chip.high { background: var(--red-light); color: var(--red-dark); }
+
+  .slider-wrap { display: flex; flex-direction: column; gap: 6px; margin-top: 16px; }
+  .readout { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .readout b { font-size: 34px; letter-spacing: -0.03em; }
+  .readout .where { font-size: 14px; font-weight: 600; }
+  .track { position: relative; }
+  input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 30px; background: none; margin: 0; display: block; }
+  input[type=range]::-webkit-slider-runnable-track { height: 8px; border-radius: 999px; background: var(--grad); }
+  input[type=range]::-moz-range-track { height: 8px; border-radius: 999px; background: var(--grad); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; margin-top: -10px; border-radius: 50%; background: #fff; border: 3px solid var(--ink); box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+  input[type=range]::-moz-range-thumb { width: 24px; height: 24px; border-radius: 50%; background: #fff; border: 3px solid var(--ink); box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+  input[type=range]:focus-visible { outline: none; }
+  input[type=range]:focus-visible::-webkit-slider-thumb { outline: 3px solid #6aa0ff; outline-offset: 2px; }
+  .ticks { position: absolute; left: 0; right: 0; top: 22px; height: 18px; pointer-events: none; }
+  .tick { position: absolute; top: 0; width: 2px; height: 8px; margin-left: -1px; background: var(--soft); border-radius: 1px; }
+  .tick.rec { width: 3px; margin-left: -1.5px; height: 11px; background: var(--ink); }
+  .tick em { position: absolute; top: 11px; left: 50%; transform: translateX(-50%); font-style: normal; font-size: 11px; color: var(--muted); white-space: nowrap; }
+  .scale { display: flex; justify-content: space-between; font-size: 12px; font-weight: 700; margin-top: 14px; }
+  .scale span:first-child { color: var(--green-dark); }
+  .scale span:last-child { color: var(--red-dark); }
+
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; font-size: 14px; }
+  dt { color: var(--muted); }
+  dd { margin: 0; }
+  .reason { white-space: pre-wrap; font-size: 14px; }
+  ul.sources { margin: 0; padding-left: 18px; font-size: 14px; display: flex; flex-direction: column; gap: 3px; }
+  a { color: #1b5fcc; word-break: break-word; }
+  details { font-size: 13px; }
+  details pre { white-space: pre-wrap; word-break: break-word; background: var(--field); border-radius: 9px; padding: 10px 12px; margin: 8px 0 0; font: 12.5px/1.5 ui-monospace, Consolas, monospace; }
+  summary { cursor: pointer; font-weight: 600; color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  td.model { white-space: normal; }
+  th { color: var(--muted); font-weight: 600; }
+  .scroll { overflow-x: auto; }
+  .spread { background: var(--field); border-radius: 10px; padding: 9px 12px; font-size: 13px; }
+  .origin { border-radius: 10px; padding: 9px 12px; font-size: 13px; margin-bottom: 14px; background: var(--field); }
+  .origin.minne { background: var(--green-light); color: var(--green-dark); }
+  table.grid td.num, table.grid th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  table.grid tr.vald td { background: var(--green-light); font-weight: 700; }
+  table.prov td.num, table.prov th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  table.prov tr.med td { font-weight: 700; border-top: 2px solid var(--ink); }
+  [hidden] { display: none !important; }
+  @media (max-width: 560px) { form { grid-template-columns: 1fr; } .chip b { font-size: 20px; } .chip.rec b { font-size: 24px; } }
+  @media (prefers-reduced-motion: no-preference) { .chip, .readout b { transition: background-color .15s, color .15s; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="top">
+    <h1>Prisprov</h1>
+    <div class="counter" id="counter">…</div>
+  </div>
+  <p class="muted">Prova prissättningen med Googles AI-läge (via SerpApi) ensam, utan att lägga upp en möbel. Fyll i en möbel, få tre priser och dra i reglaget som säljaren gör: grönt är snabb försäljning, rött är långsam.</p>
+  <div class="warn" id="warn"><b id="warnKostnad">Kostnad</b> (ca <span id="kr">0,2</span> kr per sökning). “Visa frågan” kostar ingenting. Sidan finns bara när servern startats med LOOPA_PRISPROV=1 och går bara att nå från den här datorn.</div>
+
+  <section class="card">
+    <h2>Möbel</h2>
+    <div class="examples" id="examples"><span class="small muted">Exempel:</span></div>
+    <form id="form" autocomplete="off" style="margin-top:12px">
+      <label>Märke<input type="text" name="brand" placeholder="IKEA"></label>
+      <label>Modell<input type="text" name="model" placeholder="Poäng" required></label>
+      <label>Typ
+        <select name="productType">
+          <option value="">Vet inte</option>
+          <option>soffa</option><option>fåtölj</option><option>stol</option><option>bord</option>
+          <option>säng</option><option>byrå</option><option>skänk</option><option>hylla</option><option>annat</option>
+        </select>
+      </label>
+      <label>Skick
+        <select name="condition">
+          <option>Nyskick</option><option>Mycket bra skick</option><option selected>Bra skick</option><option>Okej skick</option><option value="">Okänt</option>
+        </select>
+      </label>
+      <label class="full">Läge
+        <select name="lage" id="lage">
+          <option value="salj" selected>Som i säljflödet: alla fyra skick i en fråga, flera prov, median, sparat per modell</option>
+          <option value="enkel">En enda fråga för det valda skicket, utan minne (1 sökning, brusigare)</option>
+        </select>
+      </label>
+      <label class="check full" id="farsktRad"><input type="checkbox" name="farskt"> Hämta färskt: hoppa över prisminnet och räkna om (ersätter det sparade priset)</label>
+      <p class="small muted full" id="lageHjalp"></p>
+      <label class="full enkelfalt">Utförande (färg, klädsel, material)<input type="text" name="variant" placeholder="grått tyg, björk"></label>
+      <label class="full enkelfalt">Skador, en per rad<textarea name="damages" placeholder="Armstöd: repa i lacken (tydlig)&#10;Sits: fläck på tyget (lätt)"></textarea></label>
+      <label class="enkelfalt">Antal exemplar<input type="number" name="antal" min="1" max="20" placeholder="1"></label>
+      <label class="enkelfalt">Övrigt<input type="text" name="extra" placeholder="köpt 2021, mått 180×90"></label>
+      <label class="check full"><input type="checkbox" name="jamfor"> Jämför med gamla prismotorn (om den är igång lokalt)</label>
+      <div class="buttons full">
+        <button class="primary" type="submit" id="go">Hämta pris</button>
+        <button type="button" id="go3">Kör 3 gånger</button>
+        <button type="button" id="dry">Visa frågan (gratis)</button>
+      </div>
+      <p class="status full" id="status" role="status" aria-live="polite"></p>
+    </form>
+  </section>
+
+  <section class="card" id="result" hidden>
+    <h2 id="resultTitle">Resultat</h2>
+    <div class="origin" id="origin" hidden></div>
+    <div class="prices">
+      <div class="chip fast"><span>Snabb försäljning</span><b id="pLow">–</b></div>
+      <div class="chip rec"><span>Rekommenderat</span><b id="pRec">–</b></div>
+      <div class="chip high"><span>Maximera priset</span><b id="pHigh">–</b></div>
+    </div>
+
+    <div class="slider-wrap">
+      <div class="readout"><b id="chosen">–</b><span class="where" id="where"></span></div>
+      <div class="track" id="track">
+        <input type="range" id="slider" aria-label="Pris">
+        <div class="ticks" id="ticks" aria-hidden="true"></div>
+      </div>
+      <div class="scale" aria-hidden="true"><span>Säljs snabbt</span><span>Säljs långsamt</span></div>
+    </div>
+
+    <div class="spread" id="spread" hidden style="margin-top:14px"></div>
+
+    <div id="gridBox" style="margin-top:18px" hidden>
+      <h2>Alla fyra skick (medianen som sparats)</h2>
+      <div class="scroll"><table class="grid"><thead><tr><th>Skick</th><th class="num">Snabb</th><th class="num">Rekommenderat</th><th class="num">Högt</th></tr></thead><tbody id="gridRows"></tbody></table></div>
+    </div>
+    <div id="provBox" style="margin-top:18px" hidden>
+      <h2 id="provTitle">Proven</h2>
+      <div class="scroll"><table class="prov"><thead><tr><th>Prov</th><th class="num">Snabb</th><th class="num">Rekommenderat</th><th class="num">Högt</th></tr></thead><tbody id="provRows"></tbody></table></div>
+      <p class="small muted" style="margin-top:6px" id="provNot"></p>
+    </div>
+
+    <h2 style="margin-top:20px">Så resonerade AI-läget</h2>
+    <p class="reason" id="reason"></p>
+
+    <dl style="margin-top:14px" id="meta"></dl>
+
+    <div id="sourcesBox" style="margin-top:14px" hidden>
+      <h2>Källor AI-läget angav</h2>
+      <ul class="sources" id="sources"></ul>
+    </div>
+
+    <div id="compare" style="margin-top:14px" hidden>
+      <h2>Gamla prismotorn</h2>
+      <p class="small" id="compareText"></p>
+    </div>
+
+    <div style="margin-top:14px; display:flex; flex-direction:column; gap:8px">
+      <details><summary>Hela svaret från AI-läget</summary><pre id="answer"></pre></details>
+      <details><summary>Frågan som skickades</summary><pre id="prompt"></pre></details>
+    </div>
+  </section>
+
+  <section class="card" id="errorBox" hidden>
+    <h2 id="errorTitle">Inget pris</h2>
+    <p id="errorText"></p>
+    <details style="margin-top:10px" id="errorAnswerBox"><summary>Vad AI-läget svarade</summary><pre id="errorAnswer"></pre></details>
+  </section>
+
+  <section class="card" id="promptCard" hidden>
+    <h2>Frågan som skulle skickas</h2>
+    <pre style="white-space:pre-wrap;margin:0;font:12.5px/1.5 ui-monospace,Consolas,monospace" id="dryPrompt"></pre>
+  </section>
+
+  <section class="card" id="historyCard" hidden>
+    <div class="top"><h2>Tidigare körningar</h2><button type="button" id="clear" style="padding:4px 10px;font-size:13px">Rensa</button></div>
+    <div class="scroll"><table>
+      <thead><tr><th>Tid</th><th>Möbel</th><th>Skick</th><th>Snabb</th><th>Rek.</th><th>Högt</th><th>Källa</th><th>Sök.</th><th>Svarstid</th></tr></thead>
+      <tbody id="history"></tbody>
+    </table></div>
+    <p class="small muted" style="margin-top:8px">Samma möbel i läget “en enda fråga” flera gånger visar hur mycket AI-läget varierar. I säljläget ska talen vara de samma så länge modellen ligger i minnet.</p>
+  </section>
+</main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const sek = (n) => (typeof n === "number" ? n.toLocaleString("sv-SE").replace(/ /g, " ") + " kr" : "–");
+const form = $("form");
+const HIST_KEY = "loopa-prisprov-historik";
+let status_ = {};
+
+const EXEMPEL = [
+  { label: "IKEA Poäng", brand: "IKEA", model: "Poäng", productType: "fåtölj", condition: "Bra skick", variant: "björkfaner, grått tyg" },
+  { label: "Swedese Lamino", brand: "Swedese", model: "Lamino", productType: "fåtölj", condition: "Mycket bra skick", variant: "" },
+  { label: "Carl Hansen CH24", brand: "Carl Hansen & Søn", model: "CH24 Wishbone Chair", productType: "stol", condition: "Bra skick", variant: "ek, sits i flätad papperssnöre", antal: "4" },
+  { label: "Bolia Scandinavia (skadad)", brand: "Bolia", model: "Scandinavia", productType: "soffa", condition: "Okej skick", variant: "", damages: "Sits: nedsutten kudde (tydlig)\nArmstöd: fläck på tyget (lätt)" },
+];
+for (const e of EXEMPEL) {
+  const b = document.createElement("button");
+  b.type = "button"; b.textContent = e.label;
+  b.addEventListener("click", () => {
+    for (const k of ["brand", "model", "productType", "condition", "variant", "damages", "antal", "extra"]) form.elements[k].value = e[k] ?? "";
+  });
+  $("examples").appendChild(b);
+}
+
+function fraga() {
+  const f = form.elements;
+  return {
+    brand: f.brand.value, model: f.model.value, productType: f.productType.value, condition: f.condition.value,
+    variant: f.variant.value, damages: f.damages.value, antal: f.antal.value, extra: f.extra.value, jamfor: f.jamfor.checked,
+    lage: f.lage.value, farskt: f.farskt.checked,
+  };
+}
+// Sätter ihop en sparad körning: i säljläget bryr sig bara märke, modell och skick om vad som räknas som "samma möbel" (samma sak som prisminnet), i det enkla läget allt som går in i frågan.
+const signatur = (q) => JSON.stringify((q.lage === "enkel" ? ["enkel", q.brand, q.model, q.productType, q.condition, q.variant, q.damages, q.antal, q.extra] : ["salj", q.brand, q.model, q.condition]).map((x) => String(x ?? "").trim().toLowerCase()));
+
+const FYRA = ["Nyskick", "Mycket bra skick", "Bra skick", "Okej skick"];
+function uppdateraLage() {
+  const enkel = form.elements.lage.value === "enkel";
+  for (const el of document.querySelectorAll(".enkelfalt")) el.hidden = !enkel;
+  $("farsktRad").hidden = enkel;
+  const n = status_.provtagningar || 3;
+  const farskt = form.elements.farskt.checked;
+  $("go").textContent = enkel ? "Hämta pris (1 sökning)" : farskt ? `Hämta pris (${n} sökningar)` : `Hämta pris (${n} sökningar, 0 om modellen redan är sparad)`;
+  $("go3").textContent = enkel ? "Kör 3 gånger (3 sökningar)" : farskt ? `Kör 3 gånger (${3 * n} sökningar)` : "Kör 3 gånger (visar att minnet ger samma tal)";
+  $("warnKostnad").textContent = enkel ? "Varje körning kostar 1 SerpApi-sökning" : `Ny modell kostar ${n} SerpApi-sökningar, sparad modell 0`;
+  $("lageHjalp").textContent = enkel
+    ? "Utförande, skador, antal och övrigt går in i frågan. Använd för att jämföra: samma fråga flera gånger visar hur mycket AI-läget varierar."
+    : `Frågar om alla fyra skick i samma fråga, ${n} gånger, och tar medianen. Priset sparas för märke + modell i ${status_.giltighetDygn || 14} dygn, så nästa som prissätter samma modell får samma tal utan sökning. Färg, klädsel och skador ingår inte: skicket har redan tagit hänsyn till skadorna.`;
+}
+
+async function api(path, body) {
+  const res = await fetch(path, {
+    method: body ? "POST" : "GET",
+    headers: { "x-pristest": "1", ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data) throw new Error((data && data.error) || `Servern svarade ${res.status}.`);
+  return data;
+}
+
+function uppdateraRaknare(d) {
+  if (!d || d.searchesToday === undefined) return;
+  if (d.provtagningar) { status_ = { provtagningar: d.provtagningar, giltighetDygn: d.giltighetDygn }; uppdateraLage(); }
+  $("counter").textContent = `Sökningar i dag: ${d.searchesToday} av ${d.dailyCap}${d.keySet ? "" : " · SERPAPI_API_KEY saknas"}`;
+  if (d.krPerSearch) $("kr").textContent = String(d.krPerSearch).replace(".", ",");
+}
+
+// --- Färgen längs skalan: grönt (snabbt) via gult till rött (långsamt) ---------------------------------------------------------------------------------------------------------
+const STOPP = [[142, 45, 38], [38, 80, 48], [4, 68, 50]];
+function farg(t) {
+  const x = Math.min(1, Math.max(0, t)) * 2;
+  const i = Math.min(1, Math.floor(x)), f = x - i;
+  const [a, b] = [STOPP[i], STOPP[i + 1]];
+  return `hsl(${a[0] + (b[0] - a[0]) * f} ${a[1] + (b[1] - a[1]) * f}% ${a[2] + (b[2] - a[2]) * f}%)`;
+}
+
+let nuvarande = null;
+function visaReglage(r) {
+  const r10 = (v) => Math.max(10, Math.round(v / 10) * 10);
+  const min = Math.max(10, r10(r.low * 0.5));
+  const max = Math.max(min + 100, r10(r.high * 1.3));
+  const step = max > 6000 ? 50 : 10;
+  const at = (v) => Math.min(100, Math.max(0, ((v - min) / (max - min)) * 100));
+  const [l, m, h] = [at(r.low), at(r.default), at(r.high)];
+  const s = $("slider");
+  s.min = min; s.max = max; s.step = step; s.value = Math.round(r.default / step) * step;
+  $("track").style.setProperty("--grad", `linear-gradient(90deg, var(--green) 0%, var(--green) ${l}%, var(--amber) ${m}%, var(--red) ${h}%, var(--red) 100%)`);
+  const ticks = $("ticks");
+  ticks.innerHTML = "";
+  for (const [nyckel, pos, text] of [["low", l, sek(r.low)], ["rec", m, ""], ["high", h, sek(r.high)]]) {
+    const t = document.createElement("span");
+    t.className = "tick " + nyckel;
+    t.style.left = `calc(${pos}% + ${14 - pos * 0.28}px)`;
+    if (text) { const e = document.createElement("em"); e.textContent = text; t.appendChild(e); }
+    ticks.appendChild(t);
+  }
+  nuvarande = { ...r, min, max, l, m, h };
+  lasReglage();
+}
+function lasReglage() {
+  if (!nuvarande) return;
+  const s = $("slider"), v = Number(s.value), r = nuvarande;
+  const pos = ((v - r.min) / (r.max - r.min)) * 100;
+  $("chosen").textContent = sek(v);
+  $("chosen").style.color = farg(pos <= r.l ? 0 : pos >= r.h ? 1 : pos <= r.m ? ((pos - r.l) / Math.max(1, r.m - r.l)) * 0.5 : 0.5 + ((pos - r.m) / Math.max(1, r.h - r.m)) * 0.5);
+  const diff = Math.round(((v - r.default) / r.default) * 100);
+  let var_;
+  if (v <= r.low) var_ = "Snabbare än det snabba förslaget";
+  else if (v < r.default) var_ = "Mellan snabb och rekommenderat";
+  else if (v === r.default) var_ = "Det rekommenderade priset";
+  else if (v < r.high) var_ = "Mellan rekommenderat och högt";
+  else var_ = "Högre än det höga förslaget";
+  $("where").textContent = v === r.default ? var_ : `${var_} (${diff > 0 ? "+" : ""}${diff} % mot rekommenderat)`;
+}
+$("slider").addEventListener("input", lasReglage);
+
+// --- Resultat ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+function dolj() { for (const id of ["result", "errorBox", "promptCard"]) $(id).hidden = true; }
+
+function visaResultat(d, q) {
+  dolj();
+  const r = d.result;
+  $("resultTitle").textContent = [q.brand, q.model].filter(Boolean).join(" ") + (q.condition ? ` · ${q.condition}` : "");
+  $("pLow").textContent = sek(r.low); $("pRec").textContent = sek(r.default); $("pHigh").textContent = sek(r.high);
+  visaReglage(r);
+  visaUrsprung(d, r);
+  $("reason").textContent = r.reasoning || "(ingen motivering)";
+  const kr = (n) => String(Math.round(n * d.krPerSearch * 100) / 100).replace(".", ",");
+  const rader = [
+    ["Säkerhet", r.confidence ?? "sa AI-läget inte"],
+    ["Nypris", r.newPrice ? sek(r.newPrice) : "hittade inget"],
+    ["Svarstid", (r.latencyMs / 1000).toFixed(1).replace(".", ",") + " s"],
+    ["Tolkning", r.parse === "rad" ? "prisraden i avtalat format" : "talen lästes löst ur texten (ingen korrekt prisrad)"],
+    ["Kostnad", d.sokningar === 0 ? "ingen sökning (ur minnet)" : `${d.sokningar} ${d.sokningar === 1 ? "sökning" : "sökningar"} (ca ${kr(d.sokningar)} kr)`],
+  ];
+  $("meta").innerHTML = rader.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("") + (r.googleUrl && /^https:\/\//.test(r.googleUrl) ? `<dt>Googles sida</dt><dd><a href="${esc(r.googleUrl)}" target="_blank" rel="noopener noreferrer">öppna</a></dd>` : "");
+  const lista = $("sources");
+  lista.innerHTML = "";
+  for (const s of r.sources || []) {
+    const li = document.createElement("li");
+    if (s.url && /^https?:\/\//i.test(s.url)) {
+      const a = document.createElement("a");
+      a.href = s.url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = s.title;
+      li.appendChild(a);
+    } else li.textContent = s.title;
+    if (s.source) { const sp = document.createElement("span"); sp.className = "muted"; sp.textContent = ` · ${s.source}`; li.appendChild(sp); }
+    lista.appendChild(li);
+  }
+  $("sourcesBox").hidden = !(r.sources && r.sources.length);
+  $("answer").textContent = r.answer || "";
+  $("prompt").textContent = r.prompt || d.prompt || "";
+  visaJamforelse(d.compare);
+  $("result").hidden = false;
+}
+
+// Var talen kom ifrån (säljläget): ur minnet eller nyss framräknat, och hur de tre proven låg för det valda skicket.
+function visaUrsprung(d, r) {
+  const salj = d.lage === "salj" && r.rutnat;
+  $("origin").hidden = !salj; $("gridBox").hidden = !salj; $("provBox").hidden = !salj;
+  if (!salj) return;
+  const tid = new Date(r.sparad).toLocaleString("sv-SE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  $("origin").className = "origin" + (r.fran === "minne" ? " minne" : "");
+  $("origin").textContent = r.fran === "minne"
+    ? `Ur prisminnet: priset räknades fram ${tid} av ${r.n} prov. Ingen sökning gjordes.`
+    : `Nytt: räknat fram nu (${d.sokningar} sökningar) av ${r.n} prov${r.n > d.sokningar ? `, varav ${r.n - d.sokningar} sparade från tidigare omräkningar` : ""}, och sparat för den här modellen.`;
+  $("gridRows").innerHTML = FYRA.map((k) => {
+    const x = r.rutnat[k];
+    return `<tr class="${k === r.skick ? "vald" : ""}"><td>${esc(k)}${k === r.skick ? " (valt)" : ""}</td><td class="num">${esc(sek(x.snabb))}</td><td class="num">${esc(sek(x.rekommenderat))}</td><td class="num">${esc(sek(x.hogt))}</td></tr>`;
+  }).join("");
+  $("provTitle").textContent = `Proven för ${r.skick}`;
+  $("provRows").innerHTML = r.prov.map((x, i) => `<tr><td>Prov ${i + 1}</td><td class="num">${esc(sek(x.snabb))}</td><td class="num">${esc(sek(x.rekommenderat))}</td><td class="num">${esc(sek(x.hogt))}</td></tr>`).join("") +
+    `<tr class="med"><td>Median (gäller)</td><td class="num">${esc(sek(r.low))}</td><td class="num">${esc(sek(r.default))}</td><td class="num">${esc(sek(r.high))}</td></tr>`;
+  const rek = r.prov.map((x) => x.rekommenderat);
+  const lagst = Math.min(...rek), hogst = Math.max(...rek);
+  $("provNot").textContent = r.n > 1
+    ? `Rekommenderat varierade ${sek(lagst)}–${sek(hogst)} mellan proven (${Math.round(((hogst - lagst) / r.default) * 100)} % av medianen). Det är den spridningen medianen och minnet tar bort.`
+    : "Bara ett prov blev läsbart, så det finns ingen median att jämna ut med och priset gäller bara ett dygn.";
+}
+
+function visaJamforelse(c) {
+  $("compare").hidden = !c;
+  if (!c) return;
+  $("compareText").textContent = c.status === "ok"
+    ? `Snabb ${sek(c.low)} · rekommenderat ${sek(c.default)} · högt ${sek(c.high)} (${c.matchCount} annonser i underlaget).`
+    : `Gav inget pris: ${c.reason || c.status}`;
+}
+
+function visaFel(d) {
+  dolj();
+  $("errorTitle").textContent = d.kind === "okant" ? "AI-läget hittade inget att jämföra med" : d.kind === "nat" ? "Frågan gick inte att genomföra" : "Svaret gick inte att använda";
+  $("errorText").textContent = d.error;
+  $("errorAnswer").textContent = d.answer || "";
+  $("errorAnswerBox").hidden = !d.answer;
+  visaJamforelse(d.compare);
+  $("errorBox").hidden = false;
+}
+
+// --- Historik ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+const lasHistorik = () => { try { return JSON.parse(localStorage.getItem(HIST_KEY) || "[]"); } catch { return []; } };
+function sparaHistorik(post) {
+  const h = [post, ...lasHistorik()].slice(0, 40);
+  try { localStorage.setItem(HIST_KEY, JSON.stringify(h)); } catch { /* full eller blockerad: historiken är bara en bekvämlighet */ }
+  ritaHistorik();
+}
+function ritaHistorik() {
+  const h = lasHistorik();
+  $("historyCard").hidden = !h.length;
+  $("history").innerHTML = h.map((p) =>
+    `<tr><td>${esc(new Date(p.t).toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit", second: "2-digit" }))}</td>` +
+    `<td class="model">${esc(p.namn)}</td><td>${esc(p.skick || "–")}</td><td>${esc(sek(p.low))}</td><td><b>${esc(sek(p.rek))}</b></td><td>${esc(sek(p.high))}</td><td>${esc(p.kalla === "minne" ? "minne" : p.kalla === "ny" ? "nytt" : p.kalla === "enkel" ? "en fråga" : "–")}</td><td>${esc(p.sok ?? "–")}</td><td>${esc((p.ms / 1000).toFixed(1))} s</td></tr>`).join("");
+}
+function spridning(sig) {
+  const rader = lasHistorik().filter((p) => p.sig === sig);
+  const box = $("spread");
+  if (rader.length < 2) { box.hidden = true; return; }
+  const sp = (k) => { const v = rader.map((p) => p[k]); return `${sek(Math.min(...v))}–${sek(Math.max(...v))}`; };
+  box.hidden = false;
+  box.textContent = `${rader.length} körningar av samma möbel: snabb ${sp("low")}, rekommenderat ${sp("rek")}, högt ${sp("high")}.`;
+}
+$("clear").addEventListener("click", () => { localStorage.removeItem(HIST_KEY); ritaHistorik(); $("spread").hidden = true; });
+
+// --- Körning -----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+let upptagen = false;
+function last(pa) { upptagen = pa; for (const id of ["go", "go3", "dry"]) $(id).disabled = pa; }
+
+async function kor(antal) {
+  const q = fraga();
+  if (!q.model.trim()) { $("status").className = "status err"; $("status").textContent = "Fyll i en modell."; form.elements.model.focus(); return; }
+  last(true);
+  $("status").className = "status";
+  const sig = signatur(q);
+  let senaste = null;
+  try {
+    for (let i = 1; i <= antal; i++) {
+      const t0 = Date.now();
+      const tick = setInterval(() => { $("status").textContent = `Frågar Googles AI-läge${antal > 1 ? ` (${i} av ${antal})` : ""}… ${Math.round((Date.now() - t0) / 1000)} s`; }, 500);
+      $("status").textContent = `Frågar Googles AI-läge${antal > 1 ? ` (${i} av ${antal})` : ""}…`;
+      let d;
+      try { d = await api("/api/pristest", q); } finally { clearInterval(tick); }
+      uppdateraRaknare(d);
+      senaste = d;
+      if (d.ok) {
+        const r = d.result;
+        sparaHistorik({ t: Date.now(), sig, namn: [q.brand, q.model].filter(Boolean).join(" "), skick: q.condition, low: r.low, rek: r.default, high: r.high, ms: r.latencyMs, kalla: d.lage === "enkel" ? "enkel" : r.fran, sok: d.sokningar });
+      } else if (antal > 1) {
+        // Ett misslyckat svar stoppar serien: nästa körning skulle kosta en sökning till utan att vi vet varför den här föll.
+        break;
+      }
+    }
+    if (senaste && senaste.ok) { visaResultat(senaste, q); spridning(sig); $("status").textContent = ""; }
+    else if (senaste) { visaFel(senaste); $("status").textContent = ""; }
+  } catch (err) {
+    $("status").className = "status err";
+    $("status").textContent = err.message;
+  } finally { last(false); }
+}
+
+form.addEventListener("submit", (e) => { e.preventDefault(); if (!upptagen) kor(1); });
+$("go3").addEventListener("click", () => { if (!upptagen) kor(3); });
+$("dry").addEventListener("click", async () => {
+  const q = fraga();
+  if (!q.model.trim()) { $("status").className = "status err"; $("status").textContent = "Fyll i en modell."; return; }
+  last(true);
+  try {
+    const d = await api("/api/pristest", { ...q, dryRun: true });
+    dolj();
+    $("dryPrompt").textContent = d.prompt;
+    $("promptCard").hidden = false;
+    $("status").textContent = "";
+  } catch (err) { $("status").className = "status err"; $("status").textContent = err.message; }
+  finally { last(false); }
+});
+
+form.elements.lage.addEventListener("change", uppdateraLage);
+form.elements.farskt.addEventListener("change", uppdateraLage);
+uppdateraLage();
+ritaHistorik();
+api("/api/pristest/status").then(uppdateraRaknare).catch((e) => { $("counter").textContent = e.message; });
+</script>
+</body>
+</html>

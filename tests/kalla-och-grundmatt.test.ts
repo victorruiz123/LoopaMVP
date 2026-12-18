@@ -17,7 +17,10 @@ import { pathToFileURL } from "node:url";
 
 process.env.LOOPA_KANDIDATBILDER_DIR = mkdtempSync(nodePath.join(tmpdir(), "loopa-kalla-"));
 const sharpLib = createRequire(new URL("../server/src/kandidatbild.ts", import.meta.url))("sharp") as typeof import("../server/node_modules/sharp");
-const BILDBYTES = await sharpLib({ create: { width: 600, height: 450, channels: 3, background: { r: 190, g: 175, b: 155 } } }).jpeg().toBuffer();
+const BILDBYTES = await sharpLib({ create: { width: 600, height: 450, channels: 3, background: { r: 255, g: 255, b: 255 } } })
+  .composite([{ input: await sharpLib({ create: { width: 330, height: 180, channels: 3, background: { r: 190, g: 175, b: 155 } } }).png().toBuffer(), left: 135, top: 135 }])
+  .jpeg()
+  .toBuffer(); // vit bakgrund (vitBakgrund.ts)
 const lokalBild = (url: string) => `/api/kandidatbild/${createHash("sha1").update(url).digest("hex")}.jpg`;
 
 import { verifyClaims } from "../server/src/research/verify.js";

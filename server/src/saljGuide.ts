@@ -27,6 +27,7 @@ export type GuideSteg =
   | "starting"
   | "identify"
   | "specs"
+  | "review"
   | "price"
   | "analysis"
   | "result"
@@ -47,6 +48,10 @@ const STEG: Record<GuideSteg, string> = {
   specs:
     "Säljaren bekräftar eller fyller i mått och uppgifter om möbeln. Måtten står i annonsen och avgör om möbeln passar hos köparen. " +
     "Uppskattade mått är okej; de skrivs ut som uppskattade.",
+  review:
+    "Säljaren granskar skick, mått och pris på EN sida innan annonsen läggs ut. Skadorna AI:n är säker på ligger redan i annonsen och kan tas bort eller rättas " +
+    "med ett tryck på dem; skador AI:n är osäker på måste säljaren svara på först. Måtten kan rättas på plats. Priset visas först när skadorna vägts in, och " +
+    "säljaren väljer startpris, golv och veckosänkning. Längst ner står \"Sälj med Loopa\" med vad säljaren får ut; tryck på den lägger ut möbeln.",
   price:
     "Säljaren väljer pris. Loopa föreslår ett startpris ur marknadsvärdet för just det här skicket. Priset kan sänkas stegvis varje vecka ner till ett golv " +
     "säljaren själv väljer, så att möbeln säljs i tid utan att gå under det säljaren accepterar. Inget publiceras utan att säljaren sagt ja.",

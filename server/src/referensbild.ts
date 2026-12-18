@@ -23,14 +23,16 @@ import sharp from "sharp";
 import { allowanceFor, withCostScope } from "./cost/jobCost.js";
 import { callGeminiStructured } from "./gemini.js";
 import { getJob, getJobSync, jobDir } from "./jobStore.js";
-import { kandidatbilderDir, lokalKandidatbild, lokalOriginalbild } from "./kandidatbild.js";
-import { kategoribeskrivning, motsagerTyp, motsagerUndertyp, typfamilj, undertypFamilj, type Typfamilj, type Undertyp } from "./candidateType.js";
+import { kandidatbilderDir, lokalKandidatbild, lokalOriginalbild, lokalProduktbild, lokalVitProduktbild } from "./kandidatbild.js";
+import { kategoribeskrivning, motsagerTyp, motsagerUndertyp, typfamilj, undertypFamilj, undertypFranTyp, type Typfamilj, type Undertyp } from "./candidateType.js";
 import { filnamnUr, grindBild, grindPa, kravFran, kravUrCtx, loggaAvvisad, textDom, utanNamn } from "./kategorigrind.js";
 import { utforandeGrind } from "./variantgrind.js";
+import { vitBakgrund, vitBakgrundKravs } from "./vitBakgrund.js";
 import { namnerSyskon } from "./forslag.js";
 import { basnamn, delaStorlek } from "./storlek.js";
 import { cmTal } from "./forslagskallor.js";
 import { runInteraction } from "./research/geminiInteractions.js";
+import { lasStrukturerat, sidansIdentitet, unikaBilder, type DomBild } from "./produktsida.js";
 
 const log = (...a: unknown[]) => console.log("[referens]", ...a);
 
@@ -78,9 +80,11 @@ export const avkodad = (s: string): string => {
 const TYPORD: Record<Typfamilj, string> = { fatolj: "fåtölj", soffa: "soffa", stol: "stol", bord: "bord", sang: "säng" };
 /** Typens svenska ord för frågorna: undertypen först ("barstol"), annars familjen. */
 export function typOrd(c: { productType?: string | null; undertyp?: Undertyp | null }): string {
-  if (c.undertyp) return c.undertyp;
+  const eget = c.productType?.trim() || "";
+  // Säljarens egen typ ("pall") går före undertypens ord ("puff") när den pekar på samma undertyp; en typ koden inte känner ("hylla") används som den är.
+  if (c.undertyp) return eget && undertypFranTyp(eget) === c.undertyp ? eget : c.undertyp;
   const fam = typfamilj(c.productType);
-  return fam ? TYPORD[fam] : "möbel";
+  return fam ? TYPORD[fam] : eget || "möbel";
 }
 
 // --- Utbytbara delar (tester kör utan nät och utan betalda anrop) --------------------------------------------------------------------------------------------------------------------------------
@@ -375,7 +379,7 @@ export async function valjBland(
   ctx: ValjCtx,
   /** `bred`: möbeln är naturligt bred (soffa, bord, säng) — bilden prövas som ett original (vitt utfyllt till 4:3, bredd/höjd upp till 2,6) i stället för mot bannerspärren (1,75), som fällde en vanlig tresitssoffa på 1200×647. */
   /** `bevis`: allt källan säger om sig själv utöver titeln (sidans rubriker och adress). Variantgrinden läser det, tillsammans med titeln, filnamnet och referer. */
-  kallor: Array<{ src: string; titel: string; kalla?: string; referer?: string | null; bred?: boolean; bevis?: Array<string | null | undefined> }>,
+  kallor: Array<{ src: string; titel: string; kalla?: string; referer?: string | null; bred?: boolean; produkt?: boolean; /** Bilden ur en butiks egen sida: originalet ska stå mot vit bakgrund och trimmas till kortets 4:3 (kandidatbild.lokalVitProduktbild). */ vit?: boolean; bevis?: Array<string | null | undefined> }>,
 ): Promise<{ lokal: string; index: number } | null> {
   const krav = kravUrCtx(ctx);
   // Bildens egna ord. Annonsernas titlar bär kategorirader ("Möbler - Fåtölj") som inte säger vad annonsen gäller, så de räknas inte som bevis i marknadsläget.
@@ -402,14 +406,27 @@ export async function valjBland(
     if (!v.ok) loggaAvvisad(ctx.model, k.src.slice(0, 70), v.skal);
     return !v.ok;
   });
+  const hamtade = await Promise.all(
+    kallor.map((k, i) => (textfel[i] || variantfel[i] ? Promise.resolve(null) : (k.produkt ? lokalProduktbild(k.src, k.referer ?? null) : k.vit && vitBakgrundKravs() && !ctx.marknad ? lokalVitProduktbild(k.src, k.referer ?? null, !!k.bred) : k.bred ? lokalOriginalbild(k.src, k.referer ?? null) : lokalKandidatbild(k.src, k.referer ?? null)).catch(() => null))),
+  );
+  // VIT BAKGRUND (vitBakgrund.ts): bara produktbilder mot vitt. En miljöbild eller en studiobild mot färgad vägg visar ofta en annan storlek eller serie, och bildkontrollen ser inte skillnaden.
+  let vitaNej = 0;
   const lokala = await Promise.all(
-    kallor.map((k, i) => (textfel[i] || variantfel[i] ? Promise.resolve(null) : (k.bred ? lokalOriginalbild(k.src, k.referer ?? null) : lokalKandidatbild(k.src, k.referer ?? null)).catch(() => null))),
+    hamtade.map(async (l, i) => {
+      // En annonsbild (steg M, utgångna modeller) är sista utvägen och är sällan en studiobild mot vitt: där räknas vitt inte, men resten av kontrollerna gör det (kategori, utförande, valet).
+      if (!l || !vitBakgrundKravs() || ctx.marknad) return l;
+      const v = await vitBakgrund(path.join(kandidatbilderDir(), path.basename(l)));
+      if (v.vit) return l;
+      vitaNej++;
+      loggaAvvisad(ctx.model, kallor[i].src.slice(0, 70), `bilden har inte vit bakgrund (${Math.round(v.andel * 100)} % av ramen är vit)`);
+      return null;
+    }),
   );
   const pool: Array<{ lokal: string; index: number; v: ValjKandidat }> = [];
   lokala.forEach((l, i) => {
     if (l && !pool.some((p) => p.lokal === l)) pool.push({ lokal: l, index: i, v: { lokal: l, titel: kallor[i].titel, kalla: kallor[i].kalla } });
   });
-  log(`${ctx.model}: ${kallor.length} kandidater, ${pool.length} gick att hämta${pool.length < kallor.length ? ` (föll: ${kallor.filter((_, i) => !lokala[i] && !textfel[i] && !variantfel[i]).map((k) => k.src.slice(0, 60)).join(", ") || "inga"}${textfel.some(Boolean) ? `; fel kategori i texten: ${textfel.filter(Boolean).length}` : ""}${variantfel.some(Boolean) ? `; fel eller obekräftat utförande: ${variantfel.filter(Boolean).length}` : ""})` : ""}`);
+  log(`${ctx.model}: ${kallor.length} kandidater, ${pool.length} gick att hämta${pool.length < kallor.length ? ` (föll: ${kallor.filter((_, i) => !lokala[i] && !hamtade[i] && !textfel[i] && !variantfel[i]).map((k) => k.src.slice(0, 60)).join(", ") || "inga"}${vitaNej ? `; inte vit bakgrund: ${vitaNej}` : ""}${textfel.some(Boolean) ? `; fel kategori i texten: ${textfel.filter(Boolean).length}` : ""}${variantfel.some(Boolean) ? `; fel eller obekräftat utförande: ${variantfel.filter(Boolean).length}` : ""})` : ""}`);
   let kvar = pool;
   for (let varv = 0; varv < 3 && kvar.length > 0; varv++) {
     const val = await bildvaljare(ctx, kvar.map((p) => p.v));
@@ -483,19 +500,47 @@ export function arMojligSida(url: string, c: Pick<RefKandidat, "model" | "produc
   return true;
 }
 
+/** En rad i butikens egen variantpanel (sidlasare.ts): variantens rubrik, bildtext, bredd i cm och den största bilden. */
+export interface Variantrad {
+  titel: string;
+  alt: string;
+  text: string;
+  bredd: number | null;
+  bild: string;
+}
+
+/** Butikens EGET uttalande på sidan om vilken storlek ett antal sitsar är ("Valen XL 3,5-sits soffa"): familj, storlek (xl, 250) och sitsar normaliserade ("3.5"). */
+export interface Sitsalias {
+  familj: string;
+  storlek: string;
+  sits: string;
+}
+
 export interface SidaInnehall {
   slutUrl: string;
+  /** Raderna i butikens variantpanel, när sidan lästes i en webbläsare och har en sådan. */
+  varianter?: Variantrad[];
+  /** Vad sidan själv säger om antal sitsar per storlek, när den lästes i en webbläsare. Se sitsalias i sidlasare.ts. */
+  sitsalias?: Sitsalias[];
   titlar: string[];
   jsonldMarke: string | null;
   bilder: string[];
   /** Ord ur sidans strukturerade data som säger vad den GÄLLER: produktens namn och kategori, brödsmulans nivåer ("Soffor"). Används av kategorikontrollen; äldre sidor och tester kan sakna fältet. */
   jsonldTyp?: string[];
+  /** Namnen på sidans EGNA produkter i strukturerade data (aldrig en lista med andra produkter). */
+  produktnamn?: string[];
+  /** Sidan är en lista med många produkter (kategori, sökresultat) och ingen egen produkt: den kan aldrig ge en modellbild. */
+  lista?: boolean;
+  /** Sidans h1-rubriker. En produktsida har modellens namn i en av dem. */
+  rubriker?: string[];
+  /** Bildtexten (alt) per bild, när sidan lästes i en webbläsare: bevis för varje bild i valet och i variantkontrollen. */
+  bildtexter?: Record<string, string>;
+  /** Sidans stora bilder med plats, länk och förfäder, när den lästes i en webbläsare (produktsida.galleriUrDom väljer de som får bli kandidater). */
+  dom?: DomBild[];
 }
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
 const BILD_BORT = /(logo|favicon|sprite|placeholder|spinner|pixel|banner|\.svg(\?|$))/i;
-/** JSON-LD-nycklar som pekar på ANDRA produkter än sidans egen. */
-const RELATERADE = /^(isRelatedTo|isSimilarTo|isAccessoryOrSparePartFor|isConsumableFor|relatedLink)$/i;
 const absUrl = (u: string, bas: string): string => {
   try {
     return new URL(u.replace(/&amp;/g, "&"), bas).href;
@@ -505,41 +550,13 @@ const absUrl = (u: string, bas: string): string => {
 };
 const text = (h: string): string => h.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&#?\w+;/g, " ").replace(/\s+/g, " ").trim();
 
-/** Titlar, märke ur JSON-LD och bildkandidater (JSON-LD Product.image först, sedan og:image och twitter:image). Ren funktion, testas mot exempel-HTML. */
+/**
+ * Titlar, märke ur JSON-LD och bildkandidater. Bilderna kommer i den här ordningen: sidans EGNA produkt i JSON-LD (Product, ProductGroup utanför varje lista; se produktsida.lasStrukturerat), sedan og:image och
+ * twitter:image. Produkter i en lista (kategorisida, "andra tittade på") bidrar aldrig med bilder: det var så en kategorisida hos Chilli lämnade sex bilder på andra soffor. Ren funktion, testas mot exempel-HTML.
+ */
 export function lasSida(html: string, slutUrl: string): SidaInnehall {
-  const bilder: string[] = [];
-  const jsonldTyp: string[] = [];
-  let jsonldMarke: string | null = null;
-  for (const m of html.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
-    try {
-      const walk = (v: unknown): void => {
-        if (Array.isArray(v)) return v.forEach(walk);
-        if (!v || typeof v !== "object") return;
-        const o = v as Record<string, unknown>;
-        if (o.image) for (const i of ([] as unknown[]).concat(o.image)) {
-          const u = typeof i === "string" ? i : (i as { url?: string } | null)?.url;
-          if (u) bilder.push(absUrl(u, slutUrl));
-        }
-        const br = o.brand;
-        if (!jsonldMarke && br) jsonldMarke = typeof br === "string" ? br : ((br as { name?: string }).name ?? null);
-        // Vad sidan gäller: produktens namn och kategori, och brödsmulans nivåer ("Hem > Soffor > Stockholm").
-        const typer = ([] as unknown[]).concat(o["@type"]).map(String).join(" ");
-        if (/product/i.test(typer) && typeof o.name === "string") jsonldTyp.push(o.name);
-        if (typeof o.category === "string") jsonldTyp.push(o.category);
-        if (/breadcrumblist/i.test(typer) && Array.isArray(o.itemListElement)) {
-          for (const el of o.itemListElement as Array<{ name?: unknown; item?: { name?: unknown } | string }>) {
-            const n = typeof el?.name === "string" ? el.name : typeof el?.item === "object" ? el.item?.name : null;
-            if (typeof n === "string") jsonldTyp.push(n);
-          }
-        }
-        // Produkter som sidan bara PEKAR PÅ (relaterade, liknande, tillbehör) är inte sidans produkt: deras bilder får inte bli modellens bild (en fåtölj "som passar till" soffan).
-        for (const k of Object.keys(o)) if (typeof o[k] === "object" && !RELATERADE.test(k)) walk(o[k]);
-      };
-      walk(JSON.parse(m[1]));
-    } catch {
-      /* ogiltig JSON-LD */
-    }
-  }
+  const ld = lasStrukturerat(html, slutUrl);
+  const bilder: string[] = ld.produkter.flatMap((p) => p.bilder);
   for (const re of [
     /<meta[^>]+property=["']og:image(?::secure_url)?["'][^>]+content=["']([^"']+)["']/gi,
     /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/gi,
@@ -552,9 +569,18 @@ export function lasSida(html: string, slutUrl: string): SidaInnehall {
   if (t) titlar.push(text(t[1]));
   const og = /<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i.exec(html) ?? /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']/i.exec(html);
   if (og) titlar.push(text(og[1]));
-  const h1 = /<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(html);
-  if (h1) titlar.push(text(h1[1]));
-  return { slutUrl, titlar, jsonldMarke, bilder: [...new Set(bilder.filter((u) => /^https?:/.test(u) && !BILD_BORT.test(u)))].slice(0, 6), jsonldTyp: [...new Set(jsonldTyp.map((t) => text(t)).filter(Boolean))].slice(0, 12) };
+  const rubriker = [...html.matchAll(/<h1[^>]*>([\s\S]*?)<\/h1>/gi)].map((m) => text(m[1])).filter(Boolean).slice(0, 4);
+  if (rubriker[0]) titlar.push(rubriker[0]);
+  return {
+    slutUrl,
+    titlar,
+    jsonldMarke: ld.marke,
+    bilder: unikaBilder(bilder.filter((u) => /^https?:/.test(u) && !BILD_BORT.test(u))).slice(0, 12),
+    jsonldTyp: ld.typ,
+    produktnamn: ld.produkter.map((p) => p.namn).filter(Boolean),
+    lista: ld.lista,
+    rubriker,
+  };
 }
 
 /**

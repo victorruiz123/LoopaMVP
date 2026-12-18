@@ -323,7 +323,7 @@ test("identifieringsprompten bär det som saknades: budget, begagnatannonser, ut
   assert.match(p, /productPages/);
   for (const marketplace of ["Blocket", "Tradera", "Facebook Marketplace"]) assert.match(p, new RegExp(marketplace));
   assert.match(p, /discontinued/i);
-  assert.match(p, /Return 1 to 4 candidates/);
+  assert.match(p, /Return 1 to 3 candidates/);
   assert.match(p, /Never pad the list/);
   assert.match(p, /If it supports none, return no candidates/);
   assert.match(p, /Do not research dimensions, materials or prices/);

@@ -30,8 +30,8 @@ export const IDENTIFY_SCHEMA = {
     candidates: {
       type: "array",
       minItems: 0,
-      maxItems: 4,
-      description: "Zero to four models, strongest first. Only models the evidence supports; never padding.",
+      maxItems: 3,
+      description: "Zero to three models, strongest first. Only models the evidence supports; never padding.",
       items: {
         type: "object",
         properties: {

@@ -23,7 +23,10 @@ const { delaSyskonbilder } = await import("../server/src/pipeline/identify.js");
 const sharp = createRequire(new URL("../server/src/kandidatbild.ts", import.meta.url))("sharp") as typeof import("../server/node_modules/sharp");
 
 /** Bolias produktbilder är breda (1100×530). */
-const BRED = await sharp({ create: { width: 1100, height: 530, channels: 3, background: { r: 190, g: 175, b: 155 } } }).jpeg().toBuffer();
+const BRED = await sharp({ create: { width: 1100, height: 530, channels: 3, background: { r: 255, g: 255, b: 255 } } })
+  .composite([{ input: await sharp({ create: { width: 700, height: 250, channels: 3, background: { r: 190, g: 175, b: 155 } } }).png().toBuffer(), left: 200, top: 140 }])
+  .jpeg()
+  .toBuffer(); // vit bakgrund (vitBakgrund.ts)
 async function medFetch(fn: () => Promise<void>): Promise<void> {
   const real = globalThis.fetch;
   globalThis.fetch = (async () => new Response(BRED, { status: 200, headers: { "content-type": "image/jpeg" } })) as unknown as typeof fetch;
@@ -105,6 +108,32 @@ test("sidans storlek mot kortets: samma, annan, okänd", () => {
   assert.equal(F.storlekPaSidan("Zyl Puff Ø70 cm", ["Zyl Puff 50 cm | BOLIA"]), "annan");
   assert.equal(F.storlekPaSidan("Zyl Puff Ø70 cm", ["Zyl puff | BOLIA"]), "okand");
   assert.equal(F.storlekPaSidan("Zyl", ["Zyl Puff 50 cm"]), "okand");
+});
+
+test("sidans storlek: måttet utan enhet i titeln och måttet i adressen räknas (Front of Sweden, 2026-12-17)", () => {
+  const fos = ["Zyl Puff Rund | 90 | BOLIA | Front of Sweden", "Zyl Puff Rund | 90"];
+  const o90 = "https://frontofsweden.com/mobler-inredning/zyl-puff-o90";
+  // Ø90-sidan är inte Ø70:s eller Ø130:s sida (den fick tidigare gälla för alla tre)
+  assert.equal(F.storlekPaSidan("Zyl Puff Ø70 cm", fos, o90), "annan");
+  assert.equal(F.storlekPaSidan("Zyl Puff Ø130 cm", fos, o90), "annan");
+  assert.equal(F.storlekPaSidan("Zyl Puff Ø90 cm", fos, o90), "samma");
+  // bara titeln med ett naket tal räcker också, och bara adressen likaså
+  assert.equal(F.storlekPaSidan("Zyl Puff Ø70 cm", fos), "annan");
+  assert.equal(F.storlekPaSidan("Zyl Puff Ø90 cm", fos), "samma");
+  assert.equal(F.storlekPaSidan("Zyl Puff Ø70 cm", ["Zyl Puff Rund | BOLIA"], o90), "annan");
+  assert.equal(F.storlekPaSidan("Zyl Puff Ø90 cm", ["Zyl Puff Rund | BOLIA"], o90), "samma");
+  // en sida utan något mått alls är fortfarande okänd, och kortet utan mått likaså
+  assert.equal(F.storlekPaSidan("Zyl Puff Ø70 cm", ["Zyl Puff Rund | BOLIA"], "https://frontofsweden.com/mobler-inredning/zyl-puff"), "okand");
+  assert.equal(F.storlekPaSidan("Zyl", fos, o90), "okand");
+  // adresser: O/Ø direkt efter skiljetecken, cm-tal, kodad Ø; produktkoder och frågedel räknas inte
+  assert.deepEqual(F.cmTalIAdress("https://x.se/zyl-puff-o70"), [70]);
+  assert.deepEqual(F.cmTalIAdress("https://x.se/zyl-puff-%C3%B850"), [50]);
+  assert.deepEqual(F.cmTalIAdress("https://x.se/bord-120cm-ek"), [120]);
+  assert.deepEqual(F.cmTalIAdress("https://www.bolia.com/sv-se/mobler/pufar/zyl-puff/02-023-40_00246/"), []);
+  assert.deepEqual(F.cmTalIAdress("https://x.se/soffa-olivia?variant=o90"), []);
+  assert.deepEqual(F.cmTalIAdress("https://x.se/ottoman-70"), []);
+  assert.deepEqual(F.nakenaTal("Zyl Puff Rund | 90 | BOLIA | Front of Sweden"), [90]);
+  assert.deepEqual(F.nakenaTal("Zyl Puff 2024 | BOLIA"), []);
 });
 
 test("puff: läses ur modellens namn, inte ur löptext om tillbehör", () => {

@@ -23,9 +23,9 @@ export const PHOTO_GUIDE: Record<string, Translation> = {
     en: "Material, pattern and any wear.",
     fr: "Matière, motif et éventuelle usure.",
   },
-  "Minst {antal} bilder. De två sista är valfria.": {
-    en: "At least {antal} photos. The last two are optional.",
-    fr: "Au moins {antal} photos. Les deux dernières sont facultatives.",
+  "{antal} bilder räcker. Du kan lägga till fler efteråt.": {
+    en: "{antal} photos are enough. You can add more afterwards.",
+    fr: "{antal} photos suffisent. Vous pourrez en ajouter d'autres ensuite.",
   },
   "Fortsätt med mina bilder": { en: "Continue with my photos", fr: "Continuer avec mes photos" },
   Stegen: { en: "The steps", fr: "Les étapes" },

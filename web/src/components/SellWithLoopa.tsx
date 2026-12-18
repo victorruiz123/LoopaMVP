@@ -9,6 +9,7 @@ import ProcessFeedback from "./ProcessFeedback";
 import ErsattningsVal from "./ErsattningsVal";
 import AnnonsStatistik from "./AnnonsStatistik";
 import LegalLink from "./LegalLink";
+import HamtadressKort from "./HamtadressKort";
 import { useT } from "../lib/i18n";
 import * as flode from "../lib/flode";
 import { formatSek } from "../lib/price";
@@ -62,8 +63,22 @@ export default function SellWithLoopa({
   onSellAnother,
   fastList = false,
   andrad = 0,
+  direkt = false,
 }: {
   jobId: string;
+  /**
+   * Ett tryck och inte tre: knappen lägger ut möbeln direkt, med villkoren som en rad under den i stället för
+   * bekräftelsens ruta, två kryssrutor och en knapp till (2026-12-17).
+   *
+   * Bekräftelsen fanns för att ett tryck lägger ut en riktig, publik annons. Det som gör tryckmomentet säkert är
+   * numera att säljaren redan granskat allt på sidan ovanför (ReviewScreen) — priset, skicket och måtten står
+   * där, och "Du får …" står vid knappen — och att annonsen går att ta bort. Kryssrutorna var intyg, och en rad
+   * som säger att trycket ÄR intyget är samma intyg utan två extra tryck. Texten bär båda åtagandena.
+   *
+   * Bekräftelsen finns kvar i ETT fall: när säljaren har en gratisförsäljning att välja om (`villkor.gratis`).
+   * Valet har en kostnad och ska inte avgöras av ett förval bakom en knapp.
+   */
+  direkt?: boolean;
   /**
    * En fast säljlist längst ner på skärmen — beloppet och knappen — som syns medan säljaren läser
    * annonsen och försvinner när rutan själv kommer in i bild. Målet med annonssidan är att säljaren
@@ -215,6 +230,25 @@ export default function SellWithLoopa({
     [fastList],
   );
 
+  /** Knappens tryck: direkt ut (`direkt`, inget val att göra) eller bekräftelsen. */
+  function tryckSalj(plats?: string) {
+    flode.klick("publicera", plats ? { detalj: plats } : {});
+    setFailure(null);
+    // Massproductions-möbel utan val (eller credits utan namn): valsidan först, sedan bekräftelsen.
+    const mpHar = state?.villkor?.massproductions ?? null;
+    const mpValet = mpHar ? (mpHar.valt ?? ersattning) : null;
+    if (mpHar && (!mpValet || (mpValet === "credits" && !mpHar.valt && !mpNamn))) {
+      setValjer("salj");
+      return;
+    }
+    if (direkt && !state?.villkor?.gratis) {
+      flode.klick("publicera_bekrafta");
+      void publish();
+    } else {
+      setConfirming(true);
+    }
+  }
+
   async function publish(kontoKlart = false) {
     if (!user && !kontoKlart) {
       // Gästen möter kontot här, sist — mätt som eget steg, så att panelen kan skilja den som
@@ -284,15 +318,20 @@ export default function SellWithLoopa({
    * annons som redan är uppe — och det är en tillfällighet i maskineriet, inte något säljaren gjort
    * olika. Frågan ska ställas likadant i alla tre.
    */
-  const processfragan = fragarOmProcessen ? (
-    <ProcessFeedback
-      jobId={jobId}
-      onStang={() => {
-        markeraFeedbackAvklarad(jobId);
-        setFragarOmProcessen(false);
-      }}
-    />
-  ) : null;
+  // I <body>, som kontosteget och bekräftelsen: rutan är position: fixed, och på datorn gör skärmens transform den relativ till den höga sidan i stället för fönstret. Knapparna "Hoppa
+  // över" och "Skicka" hamnade då långt under skärmen, och sidan bakom är låst mot scroll medan rutan står — det gick inte att komma vidare.
+  const processfragan = fragarOmProcessen
+    ? createPortal(
+        <ProcessFeedback
+          jobId={jobId}
+          onStang={() => {
+            markeraFeedbackAvklarad(jobId);
+            setFragarOmProcessen(false);
+          }}
+        />,
+        document.body,
+      )
+    : null;
 
   if (annonsUrl) {
     return (
@@ -311,6 +350,7 @@ export default function SellWithLoopa({
         </a>
         {/* Kvittot gäller EN möbel. Frågorna som kommer efter det — vad har jag ute nu, och kan jag
             göra det här igen — besvaras i profilen och i ett nytt varv. */}
+        <HamtadressKort />
         <KvittoVagar onMyListings={onMyListings} onSellAnother={onSellAnother} />
         {processfragan}
       </section>
@@ -325,6 +365,7 @@ export default function SellWithLoopa({
     return (
       <section className="card-block sell-block sell-done">
         <VidHallerPa text={t("Loopa granskar annonsen och lägger sedan ut den till salu. Du behöver inte göra något mer.")} />
+        <HamtadressKort />
         {processfragan}
       </section>
     );
@@ -344,7 +385,9 @@ export default function SellWithLoopa({
      * om granskningstiden och raden om prisstegen stod här förut och är borta med flit — båda fanns
      * ordagrant i bekräftelsen säljaren just läste och tryckte ja på.
      */
-    return (
+    // I <body>: kvittot är en fast yta över hela fönstret med innehållet centrerat. Inne i skärmen (som på datorn har en transform) blev ytan lika hög som hela granskasidan, och
+    // innehållet hamnade mitt på den — säljaren såg en blank sida. Samma skäl som bekräftelsen, kontosteget och processfrågan.
+    return createPortal(
       <div className="sell-kvitto" role="status" aria-labelledby="sell-kvitto-rubrik">
         <div className="sell-kvitto-inner">
           <div className="sell-kvitto-markning" aria-hidden="true">
@@ -367,10 +410,13 @@ export default function SellWithLoopa({
               {t("Du får {belopp} när möbeln är såld.", { belopp: formatSek(state.villkor.massproductions.pengar.saljarenSek) })}
             </p>
           )}
+          {/* Adressen frågas HÄR och inte vid kontot: hämtningen sker först när möbeln är såld. */}
+          <HamtadressKort />
           <KvittoVagar onMyListings={onMyListings} onSellAnother={onSellAnother} framtradande />
         </div>
         {processfragan}
-      </div>
+      </div>,
+      document.body,
     );
   }
 
@@ -502,14 +548,10 @@ export default function SellWithLoopa({
             )}
             {/* Knappen öppnar granskningen, den lägger inte ut något. Ordet är detsamma som i rutans
                 rubrik med flit: man trycker på erbjudandet och får se det i sin helhet. */}
-            <button
-              className="btn btn-primary"
-              onClick={() => {
-                flode.klick("publicera");
-                oppnaSalj();
-              }}
-            >
-              {publication?.status === "error" ? (
+            <button className="btn btn-primary" disabled={sending} onClick={() => tryckSalj()}>
+              {sending ? (
+                t("Lägger ut…")
+              ) : publication?.status === "error" ? (
                 t("Försök igen")
               ) : (
                 <>
@@ -517,6 +559,13 @@ export default function SellWithLoopa({
                 </>
               )}
             </button>
+            {/* Villkoren som en rad under knappen: trycket är intyget. Se `direkt`. */}
+            {direkt && !villkor?.gratis && (
+              <p className="sell-intyg-rad muted small">
+                {t("Genom att sälja godkänner du Loopas")} <LegalLink doc="terms">{t("användarvillkor")}</LegalLink>{" "}
+                {t("och intygar att du tar bort möbelns andra annonser.")}
+              </p>
+            )}
             {/* Var möbeln hamnar, under knappen: märke och namn per marknadsplats. Märkena är dekor —
                 namnet bredvid är det som läses upp. Loopa Butik står utan märke, med flit: det är
                 vår egen butik, inte en främmande plats som behöver kännas igen. */}
@@ -555,31 +604,33 @@ export default function SellWithLoopa({
           <button
             className="btn btn-primary"
             tabIndex={rutanNedanfor ? 0 : -1}
-            onClick={() => {
-              flode.klick("publicera", { detalj: "fast_list" });
-              oppnaSalj();
-            }}
+            disabled={sending}
+            onClick={() => tryckSalj("fast_list")}
           >
-            {t("Sälj med")} <span className="ordmark ordmark-vit">loopa</span>
+            {sending ? t("Lägger ut…") : <>{t("Sälj med")} <span className="ordmark ordmark-vit">loopa</span></>}
           </button>
         </div>
       )}
 
-      {kontoSteg && (
-        <div className="sell-konto-steg">
-          <AuthScreen
-            intent="publish"
-            // Kontot finns nu: gästens jobb flyttas dit först — publiceringen kräver att kontot äger
-            // annonsen — och sedan läggs den upp med samma val som i bekräftelsen.
-            onDone={async () => {
-              await claimGuestJobs().catch((err) => console.warn("[loopa] gästjobb:", err));
-              setKontoSteg(false);
-              await publish(true);
-            }}
-            onBack={() => setKontoSteg(false)}
-          />
-        </div>
-      )}
+      {kontoSteg &&
+        // I <body>, av samma skäl som bekräftelsen (se SellConfirm): på datorn tonar varje skärm in med en transform, och då blir position: fixed relativ till den höga granskasidan i
+        // stället för fönstret. Kontosteget låg då längst UPP på sidan medan säljaren stod längst ned, och såg en tom yta tills hen scrollade upp.
+        createPortal(
+          <div className="sell-konto-steg">
+            <AuthScreen
+              intent="publish"
+              // Kontot finns nu: gästens jobb flyttas dit först — publiceringen kräver att kontot äger
+              // annonsen — och sedan läggs den upp med samma val som i bekräftelsen.
+              onDone={async () => {
+                await claimGuestJobs().catch((err) => console.warn("[loopa] gästjobb:", err));
+                setKontoSteg(false);
+                await publish(true);
+              }}
+              onBack={() => setKontoSteg(false)}
+            />
+          </div>,
+          document.body,
+        )}
       {valjer && mp && !kontoSteg && (
         <ErsattningsVal
           erbjudande={mp}

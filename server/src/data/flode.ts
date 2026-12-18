@@ -56,6 +56,7 @@ export const STEG = [
   "starting",
   "identify",
   "specs",
+  "review",
   "price",
   "analysis",
   "result",

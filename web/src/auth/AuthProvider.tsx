@@ -48,7 +48,10 @@ interface AuthContextValue {
   adress: Adress | null;
   loading: boolean;
   signIn: (email: string, password: string) => Promise<{ error: unknown }>;
-  signUp: (email: string, password: string, adress: Adress) => Promise<{ error: unknown }>;
+  /** `adress` null = registrering utan adress (vid publicering): den frågas efter när annonsen är uppe, se `sparaAdress`. */
+  signUp: (email: string, password: string, adress: Adress | null) => Promise<{ error: unknown }>;
+  /** Skriver adressen till kontot. Ett konto som skapades utan den (publiceringsvägen, Vips) får den här. */
+  sparaAdress: (adress: Adress) => Promise<{ error: unknown }>;
   signOut: () => Promise<void>;
   /**
    * Återställningen. `losenordslage` är "kontrollerar" medan koden i länken löses in, "valj" när
@@ -268,8 +271,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
    * Adressen läggs som väntande FÖRE anropet och skrivs till kontot när sessionen finns — se
    * `VANTANDE_ADRESS_KEY`. Vips funktion känner inte till den, så den kan inte bära den själv.
    */
-  const signUp = async (email: string, password: string, adress: Adress) => {
-    const pending = { email, adress };
+  const signUp = async (email: string, password: string, adress: Adress | null) => {
+    // Utan adress finns inget att vänta på: kontot skapas bara med e-post och lösenord.
+    const pending = adress ? { email, adress } : null;
     vantande.current = pending;
     skrivVantande(pending);
     const { error } = await registrera(email, password, adress);
@@ -281,7 +285,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { error };
   };
 
-  const registrera = async (email: string, password: string, adress: Adress) => {
+  const registrera = async (email: string, password: string, adress: Adress | null) => {
     try {
       const { error } = await supabase.functions.invoke("handle-signup", {
         body: { email, password, redirectUrl: medAffiliate(medInbjudan(`${window.location.origin}/`)) },
@@ -295,12 +299,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { error } = await supabase.auth.signUp({
       email,
       password,
-      options: { emailRedirectTo: medAffiliate(medInbjudan(`${window.location.origin}/`)), data: { email_confirm: true, adress } },
+      options: { emailRedirectTo: medAffiliate(medInbjudan(`${window.location.origin}/`)), data: { email_confirm: true, ...(adress ? { adress } : {}) } },
     });
     return { error };
   };
 
   const adress = (user?.user_metadata?.adress as Adress | undefined) ?? null;
+
+  const sparaAdress = async (ny: Adress) => {
+    const { data, error } = await supabase.auth.updateUser({ data: { adress: ny } });
+    // Sessionens användare bär metadatan: den nya adressen syns direkt, utan att vänta på nästa händelse.
+    if (!error && data.user) setUser(data.user);
+    return { error };
+  };
 
   /**
    * Mejlet med länken. Skickas av VÅR server och inte av Supabase: projektet har ingen egen
@@ -352,6 +363,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         loading,
         signIn,
         signUp,
+        sparaAdress,
         signOut,
         losenordslage,
         skickaAterstallning,

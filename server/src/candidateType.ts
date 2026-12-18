@@ -156,25 +156,45 @@ export async function typFranFoto(absPath: string): Promise<string | null> {
   }
 }
 
-/** Samma fråga för en bild som bara finns i minnet (omslagsfotot innan jobbet är skapat). */
+/**
+ * Gör Geminis typord till ett rent svenskt ord eller två ("Puff." → "puff", "BARSTOL" → "barstol"). Tomt, för långt eller ett "vet inte"-svar ger null. Ingen fast lista: vilket möbelord som helst får passera,
+ * för typen styr bara sökfrågan till bildjakten. Känner koden inte igen ordet (typfamilj är null) sker ingen kategorikontroll och inget sparas i registret, vilket är det säkra utfallet.
+ */
+export function renaTyp(typ: unknown): string | null {
+  if (typeof typ !== "string") return null;
+  const t = typ.toLowerCase().replace(/[^\p{L}\s-]/gu, " ").replace(/\s+/g, " ").trim();
+  if (!t || t.length > 30 || t.split(" ").length > 2) return null;
+  return /^(okänd|okand|annat|ingen|ingen möbel|inget|vet inte|unknown|none|other)$/.test(t) ? null : t;
+}
+
+/** Undertypen ett typord pekar på ("puff", "pall", "barstol") — eller null. Typen kommer ur säljarens foto och gäller alla förslag på jobbet, så en puff på fotot gör varje kort till en puff även när kortnamnet tappat ordet ("Zyl Ø70 cm"). */
+export function undertypFranTyp(typ: string | null | undefined): Undertyp | null {
+  if (!typ) return null;
+  const t = ` ${norm(typ)} `;
+  if (UNDERTYP.barstol.ord.test(t)) return "barstol";
+  return UNDERTYP.puff.ord.test(t) ? "puff" : null;
+}
+
+/** Samma fråga för en bild som bara finns i minnet (omslagsfotot innan jobbet är skapat). Svaret är ett FRITT svenskt typord (puff, pall, barstol, matstol, fåtölj, soffa, bord, hylla …), ingen fast lista. */
 export async function typFranBytes(bytes: Buffer, mimeType = "image/jpeg"): Promise<string | null> {
   if (!process.env.GEMINI_API_KEY) return null;
   try {
-    const svar = await callGeminiStructured<{ typ: Typfamilj | "annat" }>({
+    const svar = await callGeminiStructured<{ typ: string }>({
       purpose: "mobeltyp_foto",
-      systemPrompt: "Du ser ett foto av en möbel som säljs. Säg vilken sorts möbel den är.",
-      userPrompt: "Vilken sorts möbel är det på fotot? fatolj = en sittmöbel för EN person, soffa = två eller fler sitsar, stol = stol/barstol/pall, bord, sang. Annat om inget av dem.",
+      systemPrompt: "Du ser ett foto av en möbel som säljs. Säg vilken sorts möbel den är, med det vanligaste och mest specifika svenska ord en butik skulle använda.",
+      userPrompt:
+        "Vilken sorts möbel är det på fotot? Svara med ETT svenskt ord i singular och gemener, så specifikt som möjligt: till exempel puff, pall, barstol, matstol, kontorsstol, fåtölj, soffa, hörnsoffa, soffbord, matbord, säng, hylla, byrå, skänk. En puff (låg stoppad sittmöbel utan ryggstöd) är en puff, inte en stol. Är det ingen möbel, svara 'okänd'.",
       images: [{ mimeType, base64: bytes.toString("base64") }],
       responseSchema: {
         type: Type.OBJECT,
-        properties: { typ: { type: Type.STRING, enum: ["fatolj", "soffa", "stol", "bord", "sang", "annat"] } },
+        properties: { typ: { type: Type.STRING } },
         required: ["typ"],
       },
       resolution: "low",
       primaryTimeoutMs: 15_000,
       fallbackTimeoutMs: 10_000,
     });
-    return svar.data.typ === "annat" ? null : SV_NAMN[svar.data.typ] ?? null;
+    return renaTyp(svar.data.typ);
   } catch (err) {
     console.warn(`[bildtyp] kunde inte läsa typen ur fotot: ${err instanceof Error ? err.message.slice(0, 120) : String(err)}`);
     return null;

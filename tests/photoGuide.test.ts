@@ -44,13 +44,14 @@ function karna(): GuideShot[] {
 
 // ─── stegen ───
 
-test("sju steg: omslaget först, sedan varvet, sedan de två valfria", () => {
-  assert.deepEqual(GUIDE_STEPS.map((s) => s.id), ["cover", "front", "left", "back", "right", "top", "closeup"]);
+test("fem steg: omslaget först, sedan varvet — och inga valfria steg att trycka förbi", () => {
+  assert.deepEqual(GUIDE_STEPS.map((s) => s.id), ["cover", "front", "left", "back", "right"]);
 });
 
-test("kärnan är exakt fem — det är minimikravet", () => {
-  assert.equal(GUIDE_STEPS.filter((s) => s.core).length, MIN_PHOTOS);
-  assert.deepEqual(GUIDE_STEPS.filter((s) => !s.core).map((s) => s.id), ["top", "closeup"]);
+test("guiden är exakt minimikravet: alla steg är kärna, och de är lika många som MIN_PHOTOS", () => {
+  assert.equal(GUIDE_STEPS.length, MIN_PHOTOS);
+  assert.ok(GUIDE_STEPS.every((s) => s.core), "ett valfritt steg i guiden är ett tryck utan innehåll för den som har fem bilder");
+  assert.equal(EXTRA_STEP.core, false, "den extra bilden är det som är valfritt, och den ligger i granskningen");
 });
 
 test("klientens och serverns siffror är lika", () => {
@@ -68,15 +69,15 @@ test("varje steg har en unik etikett, en rubrik och en instruktion", () => {
   }
 });
 
-test("etiketterna är de servern känner igen: omslag, vyer, närbild och extra", () => {
+test("etiketterna är de servern känner igen: omslag, vyer och extra", () => {
   assert.deepEqual(
     [...GUIDE_STEPS, EXTRA_STEP].map((s) => s.label),
-    ["Omslagsbild", "Framifrån", "Vänster sida", "Bakifrån", "Höger sida", "Ovanifrån", "Närbild", "Extra bild"],
+    ["Omslagsbild", "Framifrån", "Vänster sida", "Bakifrån", "Höger sida", "Extra bild"],
   );
 });
 
 test("kortnamnen är unika och ryms i stegraden: högst åtta tecken", () => {
-  // Sju steg delar en telefonbredd, ≈47 px var. "Omslagsbild" och "Ovanifrån" bröts mitt i ordet i det kortet.
+  // Fem steg delar en telefonbredd. "Omslagsbild" bröts mitt i ordet i det kortet, därför "Omslag".
   const shorts = [...GUIDE_STEPS, EXTRA_STEP].map((s) => s.short);
   assert.equal(new Set(shorts).size, shorts.length);
   for (const s of shorts) assert.ok(s.length > 0 && s.length <= 8, `"${s}" är ${s.length} tecken`);
@@ -114,7 +115,8 @@ test("omslaget räknas mot minimum", () => {
 });
 
 test("vilka fem bilder som helst räcker — kravet är antal, inte vilka steg", () => {
-  const s = ["top", "closeup", "front", "left", "back"].reduce<GuideShot[]>((acc, id) => placeShot(acc, bild(id)), []);
+  // Två extra bilder och tre steg: omslaget är hoppat, och det är en rådgivning, inte ett krav.
+  const s = [null, null, "front", "left", "back"].reduce<GuideShot[]>((acc, id) => placeShot(acc, bild(id)), []);
   assert.equal(canSubmit(s), true, "ett hoppat omslag blockerar inte; det är en rådgivning, inte ett krav");
 });
 
@@ -145,8 +147,6 @@ test("ett omtag ändrar inte ordningen på de andra bilderna", () => {
 
 test("taket: en elfte bild ryms inte, men ett omtag gör det", () => {
   let s = karna();
-  s = placeShot(s, bild("top"));
-  s = placeShot(s, bild("closeup"));
   for (let i = 0; s.length < MAX_PHOTOS; i++) s = placeShot(s, bild(null));
   assert.equal(s.length, MAX_PHOTOS);
 
@@ -185,26 +185,27 @@ test("det första saknade kärnsteget är det som 'Ta …' i granskningen hoppar
   assert.equal(firstMissingCore(s)?.id, "front");
 });
 
-test("valfria steg räknas aldrig som saknade", () => {
+test("ovanifrån och närbild finns inte längre som steg: de är extra bilder", () => {
   assert.ok(!missingCore([]).some((x) => x.id === "top" || x.id === "closeup"));
+  assert.equal(GUIDE_STEPS.find((x) => x.id === "top"), undefined);
+  assert.equal(GUIDE_STEPS.find((x) => x.id === "closeup"), undefined);
 });
 
 test("nästa öppna steg går bara framåt och hoppar över de som redan är tagna", () => {
   const s = ["cover", "front", "back"].reduce<GuideShot[]>((acc, id) => placeShot(acc, bild(id)), []);
   assert.equal(nextOpenStep(s, "front")?.id, "left", "vänster är hoppad och står på tur");
   assert.equal(nextOpenStep(s, "left")?.id, "right", "baksidan är redan tagen");
-  assert.equal(nextOpenStep(s, "right")?.id, "top");
-  assert.equal(nextOpenStep(s, "closeup"), null, "efter sista steget är guiden slut");
+  assert.equal(nextOpenStep(s, "right"), null, "efter det femte steget är guiden slut — granskningen tar vid, utan fler tryck");
 });
 
 test("ett hoppat steg bakåt tvingas aldrig fram: framåt finns inget kvar → granskning", () => {
-  const s = ["cover", "front", "left", "right", "top", "closeup"].reduce<GuideShot[]>((acc, id) => placeShot(acc, bild(id)), []);
+  const s = ["cover", "front", "left", "right"].reduce<GuideShot[]>((acc, id) => placeShot(acc, bild(id)), []);
   assert.equal(shotFor(s, "back"), undefined);
   assert.equal(nextOpenStep(s, "right"), null, "baksidan ligger bakom; guiden går inte tillbaka av sig själv");
 });
 
 test("det sista steget känns igen", () => {
-  assert.equal(isLastStep("closeup"), true);
+  assert.equal(isLastStep("right"), true);
   assert.equal(isLastStep("front"), false);
 });
 

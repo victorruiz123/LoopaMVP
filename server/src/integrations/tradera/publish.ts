@@ -109,7 +109,7 @@ export async function planTraderaPublish(rajob: ConditionJob): Promise<PublishRe
 
   const price = resolveAdPrice(job);
   // Säljaren läser beskedet vid knappen, så det säger vad de ska göra och inte vad som saknas.
-  if (!price) return { ok: false, reason: "Sätt ditt pris på prissidan först — vi hittade inget prisförslag för den här möbeln." };
+  if (!price) return { ok: false, reason: "Sätt ditt pris först — vi hittade inget prisförslag för den här möbeln." };
 
   const images = await listingImages(job);
   if (images.length === 0) return { ok: false, reason: "Jobbet har inga bilder kvar på disk." };

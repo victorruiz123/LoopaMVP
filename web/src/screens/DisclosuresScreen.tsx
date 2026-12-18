@@ -1,4 +1,5 @@
 import { useState } from "react";
+import FlowSteps from "../components/FlowSteps";
 import { usePageTitle } from "../lib/pageTitle";
 import { useT } from "../lib/i18n";
 
@@ -35,46 +36,93 @@ const MAX_ANTAL = 12;
  *
  * INGET FÖRVALT ANTAL, av samma skäl som ja/nej saknar förvalt läge. "1" hade sett ut som ett svar
  * och släppt igenom den som inte läste frågan, med ett prisförslag på en sjättedel av bunten.
+ *
+ * VARIANTEN LIGGER HÄR OCKSÅ (2026-12-17). "Vilken variant är det?" hade en egen skärm direkt efter den här,
+ * med en egen "Fortsätt": två skärmar och två tryck för frågor som båda är sådant bara säljaren kan svara på
+ * och båda besvaras medan annonsen byggs. Nu är den tredje frågan på samma sida, under de två andra, och
+ * sidan har EN knapp.
+ *   - Den kan bara säljaren svara på: en 2-sits och en 3-sits av samma modell skiljer sig med ungefär
+ *     fyrtio centimeter, och det syns inte på ett foto taget snett framifrån — men det avgör både måtten i
+ *     annonsen och vad möbeln är värd. Utan frågan gissade bildmodellen, och gissade fel åt båda hållen.
+ *   - Listan hämtas i bakgrunden när modellen valts och är oftast klar innan säljaren hunnit svara på ja/nej-
+ *     frågorna. Är den inte det står en rad "Letar upp storlekar…" och knappen väntar (högst tolv sekunder, sedan
+ *     går säljaren vidare utan frågan — annonsen får då en gissad variant, vilket är bättre än en skärm som
+ *     snurrar på något som bara gör annonsen bättre).
+ *   - Frågan ställs BARA när det finns minst två varianter. En modell som bara finns i ett utförande ger inget
+ *     val, och ett tryck utan innehåll är det den här sidan finns för att slippa.
+ *   - Fritexten är ett likvärdigt svar, inte en reservutgång: listan kommer från en modell som kan ha missat ett
+ *     utförande, och säljaren står framför möbeln. Den som skriver "2,5-sits" ska få göra det.
+ *   - `visaFragor` är falskt när pälsdjur och lukt redan är besvarade (en väg tillbaka via "Byt modell"): då
+ *     står bara variantfrågan kvar, och sidan frågar inte om det som redan är sagt.
  */
+export interface FragorSvar {
+  pets: boolean;
+  smell: boolean;
+  smellNote: string | null;
+  chairCount: number | null;
+}
+
 export default function DisclosuresScreen({
   onDone,
   saving,
   error,
   chairLike = false,
+  visaFragor = true,
+  modell = null,
+  varianter = null,
+  variantLaddar = false,
 }: {
-  onDone: (svar: { pets: boolean; smell: boolean; smellNote: string | null; chairCount: number | null }) => void;
+  /** `variant` är säljarens svar på variantfrågan, eller null när den inte ställdes. `svar` är null när pälsdjur och lukt redan var besvarade. */
+  onDone: (svar: FragorSvar | null, variant: string | null) => void;
   /** Sparandet pågår. Knappen kvitterar; skärmen står kvar tills servern svarat. */
   saving: boolean;
-  /** Sparandet föll. Se DisclosuresGate — säljaren släpps vidare ändå. */
+  /** Sparandet föll. Se FragorGate — säljaren släpps vidare ändå. */
   error?: string | null;
   /** Möbeln är en stol: fråga hur många som säljs, för priset räknas på antalet. */
   chairLike?: boolean;
+  /** Pälsdjur och lukt (och antalet) står kvar att besvara. Falskt när de redan är sparade. */
+  visaFragor?: boolean;
+  /** "IKEA Söderhamn", till variantfrågan. */
+  modell?: string | null;
+  /** Variantlistan, när den finns och har minst två. Null = ingen variantfråga. */
+  varianter?: string[] | null;
+  /** Listan hämtas ännu: en rad visar det, och knappen väntar in den (taket sköts av FragorGate). */
+  variantLaddar?: boolean;
 }) {
   const t = useT();
-  usePageTitle(chairLike ? "Tre frågor om möbeln" : "Två frågor om möbeln");
+  usePageTitle("Frågor om möbeln");
   const [pets, setPets] = useState<boolean | null>(null);
   const [smell, setSmell] = useState<boolean | null>(null);
   const [note, setNote] = useState("");
   const [antal, setAntal] = useState<number | null>(null);
+  const [vald, setVald] = useState<string | null>(null);
+  const [egen, setEgen] = useState("");
+  const [skriver, setSkriver] = useState(false);
 
-  const klart = pets !== null && smell !== null && (!chairLike || antal !== null);
+  const variantSvar = varianter ? (skriver ? egen.trim() : vald) : null;
+  const fragorKlara = !visaFragor || (pets !== null && smell !== null && (!chairLike || antal !== null));
+  const variantKlar = varianter ? !!variantSvar : true;
+  const klart = fragorKlara && variantKlar && !variantLaddar;
 
   return (
     <div className="screen screen-light">
       <header className="home-header">
+        <FlowSteps current={2} />
         <h1 className="home-title">
-          {chairLike ? t("Tre frågor") : t("Två frågor")}
+          {t("Några frågor")}
           <br />
           <span className="accent">{t("om möbeln")}</span>
         </h1>
         <p className="home-lede">
-          {t("Det här ser inte AI:n på bilderna, och det är det köparen frågar om. Svaren står i annonsen som dina ord.")}
+          {visaFragor
+            ? t("Det här ser inte AI:n på bilderna, och det är det köparen frågar om. Svaren står i annonsen som dina ord.")
+            : t("Bilderna räcker inte för att se vilken du har — men du står framför möbeln.")}
         </p>
       </header>
 
       <div className="fragor">
-        <Fraga label={t("Har du pälsdjur i hemmet?")} value={pets} onChange={setPets} name="pets" />
-        <Fraga label={t("Luktar möbeln något?")} value={smell} onChange={setSmell} name="smell">
+        {visaFragor && <Fraga label={t("Har du pälsdjur i hemmet?")} value={pets} onChange={setPets} name="pets" />}
+        {visaFragor && <Fraga label={t("Luktar möbeln något?")} value={smell} onChange={setSmell} name="smell">
           {/* Fritexten hänger under sin fråga och inte sist på skärmen: den hör till svaret ovanför,
               och en ruta som dyker upp längst ned läser som en ny fråga. */}
           {smell === true && (
@@ -93,10 +141,66 @@ export default function DisclosuresScreen({
               </p>
             </div>
           )}
-        </Fraga>
-        {/* Antalet står SIST fastän det väger tyngst. De två första frågorna är ja/nej och går på ett
-            par sekunder; en sifferfråga överst hade blivit skärmens tröskel. */}
-        {chairLike && <AntalStolar value={antal} onChange={setAntal} />}
+        </Fraga>}
+        {/* Antalet står SIST bland de två: de första frågorna är ja/nej och går på ett par sekunder; en
+            sifferfråga överst hade blivit skärmens tröskel. */}
+        {visaFragor && chairLike && <AntalStolar value={antal} onChange={setAntal} />}
+
+        {/* Varianten sist: den kommer ofta in medan säljaren svarar på de andra, och en fråga som dyker
+            upp UNDER det man gör flyttar ingenting man tittar på. */}
+        {varianter ? (
+          <div className="fraga">
+            <p className="fraga-text" id="fraga-variant">
+              {t("Vilken variant har du?")}
+              {modell ? <span className="fraga-modell"> {modell}</span> : null}
+            </p>
+            <div className="variant-val" role="group" aria-labelledby="fraga-variant">
+              {varianter.map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  className={`variant-knapp${!skriver && vald === v ? " vald" : ""}`}
+                  aria-pressed={!skriver && vald === v}
+                  onClick={() => {
+                    setSkriver(false);
+                    setVald(v);
+                  }}
+                >
+                  {v}
+                </button>
+              ))}
+              <button
+                type="button"
+                className={`variant-knapp variant-knapp-egen${skriver ? " vald" : ""}`}
+                aria-pressed={skriver}
+                onClick={() => {
+                  setSkriver(true);
+                  setVald(null);
+                }}
+              >
+                {t("Ingen av dem — jag skriver själv")}
+              </button>
+              {skriver && (
+                <div className="fraga-foljd">
+                  <label htmlFor="variant-egen">{t("Vilken variant är det?")}</label>
+                  <input
+                    id="variant-egen"
+                    value={egen}
+                    autoFocus
+                    maxLength={40}
+                    onChange={(e) => setEgen(e.target.value)}
+                    placeholder={t("t.ex. 2,5-sits med divan")}
+                  />
+                </div>
+              )}
+            </div>
+            <p className="fraga-hjalp">{t("Storlekarna skiljer sig i mått och pris. Måtten i annonsen hämtas för den du väljer.")}</p>
+          </div>
+        ) : variantLaddar ? (
+          <p className="fraga-laddar" role="status">
+            <span className="spinner spinner-small" aria-hidden="true" /> {t("Letar upp storlekar…")}
+          </p>
+        ) : null}
       </div>
 
       {error && <p className="fraga-fel">{error}</p>}
@@ -105,15 +209,20 @@ export default function DisclosuresScreen({
         className="btn btn-primary"
         disabled={!klart || saving}
         onClick={() =>
-          onDone({
-            pets: pets!,
-            smell: smell!,
-            smellNote: smell && note.trim() ? note.trim() : null,
-            chairCount: chairLike ? antal : null,
-          })
+          onDone(
+            visaFragor
+              ? {
+                  pets: pets!,
+                  smell: smell!,
+                  smellNote: smell && note.trim() ? note.trim() : null,
+                  chairCount: chairLike ? antal : null,
+                }
+              : null,
+            variantSvar,
+          )
         }
       >
-        {saving ? t("Sparar…") : t("Fortsätt")}
+        {saving ? t("Sparar…") : variantLaddar && fragorKlara ? t("Hämtar storlekar…") : t("Fortsätt")}
       </button>
       {/* Vad som händer medan man svarar. Utan den raden ser den paus som följer ut som att trycket
           på "Fortsätt" hängde sig. */}

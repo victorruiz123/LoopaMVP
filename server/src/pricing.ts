@@ -10,6 +10,11 @@ import type {
 import { damageStands } from "./pipeline/grade.js";
 import { kanVaraStol, prisForAntalStolar, styckprisForStol } from "./stolPris.js";
 import { getJob, getJobSync, persist } from "./jobStore.js";
+import { AiPrisFel, type AiPris } from "./serpapi/pris.js";
+import { hamtaPris, type PrisSvar } from "./serpapi/prisminne.js";
+import { SerpApiError } from "./serpapi/client.js";
+import { kategoriPris } from "./serpapi/kategoripris.js";
+import { publiceraBild } from "./serpapi/session.js";
 
 const PRICE_ENGINE_URL = (process.env.PRICE_ENGINE_URL ?? "http://127.0.0.1:8000").replace(/\/+$/, "");
 const PRICE_ENGINE_API_KEY = process.env.PRICE_ENGINE_API_KEY ?? null;
@@ -241,14 +246,19 @@ interface PriceEngineResponse {
 }
 
 /**
- * Asks the price engine what the furniture is worth GIVEN the findings. It never detects anything —
- * the damage list is ours, the valuation is its.
+ * Asks the OLD price engine (the Python service, percentiles over a corpus of asking prices) what the
+ * furniture is worth GIVEN the findings. It never detects anything — the damage list is ours, the
+ * valuation is its.
+ *
+ * Since 2026-12-16 this is no longer the default path: `estimatePrice` asks Google's AI mode first
+ * (see serpapi/pris.ts) and only comes here when PRICE_SOURCE=engine, or as a fallback when the AI
+ * gave no usable price AND PRICE_ENGINE_URL is set on purpose.
  *
  * Never throws and never rejects: a price is an addition to the condition report, and an unreachable
  * pricing service must not cost the seller the inspection they already paid a Gemini call for. Every
  * failure comes back as a `PriceEstimate` that says so in plain Swedish.
  */
-export async function estimatePrice(
+export async function estimateWithEngine(
   identity: FurnitureIdentity | null,
   damages: Damage[],
   canonicalCondition: string | null,
@@ -341,6 +351,7 @@ export async function estimatePrice(
         : null,
     requestedAt: new Date().toISOString(),
     latencyMs: Date.now() - startedAt,
+    method: "engine",
   };
 
   /**
@@ -352,6 +363,190 @@ export async function estimatePrice(
     return await styckprisForStol({ brand, model }, estimate);
   }
   return estimate;
+}
+
+/* ==========================================================================
+   Priset ur Googles AI-läge (2026-12-16)
+   ========================================================================== */
+
+/**
+ * Vem som sätter priset. AI-läget är förvalet; PRICE_SOURCE=engine ger den gamla prismotorn som förut.
+ * Läses vid varje anrop (inte vid inläsning) så att testsidan och testerna kan byta utan omstart.
+ */
+export function priceSource(env: NodeJS.ProcessEnv = process.env): "ai" | "engine" {
+  return env.PRICE_SOURCE?.trim().toLowerCase() === "engine" ? "engine" : "ai";
+}
+
+/**
+ * Finns en gammal prismotor att falla tillbaka på? Bara när adressen är satt MED FLIT — förvalet
+ * (127.0.0.1:8000) räknas inte, för det ger ett anrop mot en port ingen lyssnar på varje gång AI-läget
+ * inte svarar.
+ */
+const engineConfigured = (env: NodeJS.ProcessEnv = process.env): boolean => !!env.PRICE_ENGINE_URL?.trim();
+
+const CONFIDENCE_EN = { hög: "high", medel: "medium", låg: "low" } as const;
+
+/** AI-lägets tre tal som den PriceEstimate resten av systemet redan läser. `nod`: priset kom ur nödfrågan (en uppskattning utan annonser) och märks så. */
+export function estimateFromAi(ai: AiPris & { nod?: boolean }, startedAt: number): PriceEstimate {
+  return {
+    status: "ok",
+    low: ai.low,
+    default: ai.default,
+    high: ai.high,
+    currency: "SEK",
+    // Samma ord som den gamla motorn använde (high/medium/low), så att etiketterna i webben räcker. Nödfrågan är alltid låg.
+    confidence: ai.nod ? "low" : ai.confidence ? CONFIDENCE_EN[ai.confidence] : null,
+    ...(ai.nod ? { basis: "nodfraga" as const } : {}),
+    note: ai.reasoning.slice(0, 800) || null,
+    // "Underlag" = hur många källor AI-läget angav. Inte annonser: vi vet inte hur många annonser det läst.
+    matchCount: ai.sources.length,
+    variant: null,
+    variantMethod: null,
+    // AI-läget fick skicket och anmärkningarna i frågan och prissatte med dem; det finns inget separat avdrag att visa.
+    damageDeduction: null,
+    damageLines: [],
+    unavailableReason: null,
+    requestedAt: new Date().toISOString(),
+    latencyMs: Date.now() - startedAt,
+    method: "ai",
+    newPrice: ai.newPrice,
+    sources: ai.sources,
+  };
+}
+
+/**
+ * Frågar Googles AI-läge om priset. Kostar en SerpApi-sökning och kastar aldrig: varje fel kommer
+ * tillbaka som en PriceEstimate som säger vad som hände (`unavailable`), utom "hittade inget att
+ * jämföra med" som är ett riktigt svar (`no_data`).
+ */
+export async function estimateWithAi(
+  identity: FurnitureIdentity,
+  damages: Damage[],
+  canonicalCondition: string | null,
+  productType: string | null,
+  signal: AbortSignal | undefined,
+  startedAt: number,
+  /** Säljarens omslagsfoto (base64). Bifogas prisfrågan när det går att lägga ut på en adress SerpApi når: bildfrågor svarar när ren text inte gör det (se VARIANTER i serpapi/pris.ts). */
+  coverImageBase64: string | null = null,
+): Promise<PriceEstimate> {
+  // Skadorna ingår inte i frågan: de har redan gett skicket (grade.ts), och fritext i frågan ger AI-läget mer att variera på utan att ge ett säkrare pris.
+  const fraga = {
+    brand: identity.brand?.trim() || null,
+    model: identity.model.trim(),
+    productType,
+    condition: canonicalCondition,
+  };
+  const log = (rad: string) => console.info(`[pris] ${rad}`);
+  const imageUrl = publiceraBild(coverImageBase64);
+  try {
+    // Tre rutnätsfrågor och median, sparat per modell (prisminne.ts): samma möbel ger samma tal. Ett oläsligt svar behöver ingen omkörning här — medianen tar de prov som gick att läsa.
+    const ai: PrisSvar = await hamtaPris(fraga, { signal, log, imageUrl });
+    return estimateFromAi(ai, startedAt);
+  } catch (err) {
+    if (err instanceof AiPrisFel) {
+      console.warn(`[pris] AI-läget gav inget pris för ${identity.brand ?? ""} ${identity.model}: ${err.message}`);
+      // NÖDFRÅGAN (2026-12-17: "AI:n ska ALLTID ge ett pris"). AI-läget svarade, men inte med något användbart pris för just den här modellen (inga annonser, oläsligt, tomt). En enda fråga till som
+      // INTE får avstå: den ska uppskatta utifrån märkets prisnivå och liknande möbler. Priset märks som en grov uppskattning (basis "nodfraga", säkerhet låg). Nät- och takfel går inte hit:
+      // då hade nödfrågan fallit av samma skäl.
+      // AV som förval sedan 2026-12-18 (högst EN sökning per prisförslag): nödfrågan är en andra sökning. PRIS_NODFRAGA=1 sätter på den; utan den går priset vidare till reserverna (utgånget pris, kategoripris).
+      if (!signal?.aborted && process.env.PRIS_NODFRAGA === "1") {
+        try {
+          const nod: PrisSvar = await hamtaPris(fraga, { signal, log, nod: true, imageUrl });
+          return estimateFromAi({ ...nod, nod: true }, startedAt);
+        } catch (nodFel) {
+          console.warn(`[pris] nödfrågan gav inget heller: ${nodFel instanceof Error ? nodFel.message : String(nodFel)}`);
+        }
+      }
+      const base = unavailable(err.message, startedAt);
+      return err.kind === "okant" ? { ...base, status: "no_data", method: "ai" } : { ...base, method: "ai" };
+    }
+    const reason = err instanceof SerpApiError ? err.message : "Prisfrågan till Googles AI-läge gick inte att genomföra.";
+    console.warn(`[pris] prisfrågan föll: ${err instanceof Error ? err.message : String(err)}`);
+    return { ...unavailable(reason, startedAt), method: "ai" };
+  }
+}
+
+/**
+ * FÖRVÄRMNING (2026-12-17: "priset får inte ta lång tid"): startar prisfrågan för en modell i bakgrunden, så att rutnätet redan ligger i minnet (eller är på väg och delas, se igang i prisminne.ts)
+ * när säljaren kommer till priset. Rutnätet gäller alla skick och beror inte på skadorna, så det går att räkna fram långt innan besiktningen är klar. Kostar upp till PRIS_PROVTAGNINGAR sökningar
+ * första gången en modell prissätts, därefter noll. PRIS_FORVARM=0 stänger av. Kastar aldrig och väntar inte.
+ */
+export function forvarmaPris(identity: FurnitureIdentity | null, productType: string | null, coverImageBase64: string | null): void {
+  try {
+    if (!identity?.model?.trim() || priceSource() === "engine" || process.env.PRIS_FORVARM === "0") return;
+    const fraga = { brand: identity.brand?.trim() || null, model: identity.model.trim(), productType, condition: null };
+    void hamtaPris(fraga, { log: (rad) => console.info(`[pris] förvärmning: ${rad}`), imageUrl: publiceraBild(coverImageBase64) }).catch(() => undefined);
+  } catch {
+    /* förvärmningen får aldrig fälla något */
+  }
+}
+
+/**
+ * Sista utvägen: ett grovt pris för möbeltypen (serpapi/kategoripris.ts), märkt `basis: "kategori"` och säkerhet låg. Ger ALLTID ett pris.
+ */
+export function estimateFromKategori(productType: string | null, canonicalCondition: string | null, startedAt: number): PriceEstimate {
+  const k = kategoriPris(productType, canonicalCondition);
+  return {
+    status: "ok",
+    low: k.snabb,
+    default: k.rekommenderat,
+    high: k.hogt,
+    currency: "SEK",
+    confidence: "low",
+    basis: "kategori",
+    note: `Grov uppskattning för en ${k.typ} i ${k.skick.toLowerCase()}: vi hittade inga annonser för just den här modellen.`,
+    matchCount: 0,
+    variant: null,
+    variantMethod: null,
+    damageDeduction: null,
+    damageLines: [],
+    unavailableReason: null,
+    requestedAt: new Date().toISOString(),
+    latencyMs: Date.now() - startedAt,
+    method: "ai",
+    newPrice: null,
+    sources: [],
+  };
+}
+
+/**
+ * Vad möbeln är värd, med de tre talen säljaren ser: snabb försäljning, rekommenderat och högt. GER ALLTID ETT PRIS när möbeln har ett modellnamn (2026-12-17: "AI:n ska ALLTID ge något pris").
+ *
+ * Kedjan: prisminnet → tre rutnätsfrågor till Googles AI-läge (estimateWithAi) → nödfrågan som inte får avstå (också i estimateWithAi) → den gamla prismotorn om en är uppsatt med flit
+ * (PRICE_ENGINE_URL) → ett grovt pris för möbeltypen (estimateFromKategori). De två sista är säkerhet låg och märkta så. PRICE_SOURCE=engine börjar med den gamla motorn i stället, men slutar
+ * ändå i samma sista utväg.
+ *
+ * Undantag: ett avbrutet anrop (spekulativt pris på fel lista) ger det avbrutna beskedet — ingen läser det, och en gissning vore bortkastad.
+ * Kastar aldrig, av samma skäl som estimateWithEngine.
+ */
+export async function estimatePrice(
+  identity: FurnitureIdentity | null,
+  damages: Damage[],
+  canonicalCondition: string | null,
+  coverImageBase64: string | null,
+  /** Avbryter anropet i förtid — används när ett spekulativt pris visar sig vara på fel lista. */
+  signal?: AbortSignal,
+  /** Möbeltypen säljaren valde. AI-läget får den i frågan; den gamla motorn använder den till stolskontrollen. */
+  productType?: string | null,
+): Promise<PriceEstimate | null> {
+  if (!identity?.model?.trim()) return null;
+  const startedAt = Date.now();
+  if (priceSource() === "engine") {
+    const e = await estimateWithEngine(identity, damages, canonicalCondition, coverImageBase64, signal, productType);
+    if ((e && e.status === "ok") || signal?.aborted) return e;
+    console.warn("[pris] gamla prismotorn gav inget pris — grovt pris för möbeltypen");
+    return estimateFromKategori(productType ?? null, canonicalCondition, startedAt);
+  }
+
+  const ai = await estimateWithAi(identity, damages, canonicalCondition, productType ?? null, signal, startedAt, coverImageBase64);
+  if (ai.status === "ok" || signal?.aborted) return ai;
+  if (engineConfigured()) {
+    console.warn("[pris] AI-läget gav inget pris — provar den gamla prismotorn");
+    const old = await estimateWithEngine(identity, damages, canonicalCondition, coverImageBase64, signal, productType);
+    if (old && old.status === "ok") return old;
+  }
+  console.warn(`[pris] inget pris ur AI-läget för ${identity.brand ?? ""} ${identity.model} — grovt pris för möbeltypen (${ai.unavailableReason ?? ai.status})`);
+  return estimateFromKategori(productType ?? null, canonicalCondition, startedAt);
 }
 
 /**
@@ -378,6 +573,12 @@ export async function repriceResult(
     productType ?? null,
   );
   if (!fresh) return;
+  // En omprissättning får aldrig byta ett riktigt pris mot en gissning: gav AI-läget den här gången bara en nödfråga eller ett grovt pris för möbeltypen, och säljaren redan har ett pris byggt på
+  // annonser för modellen, står det kvar (det gäller skicket från förra gången, men är bättre underbyggt än en gissning).
+  if ((fresh.basis === "kategori" || fresh.basis === "nodfraga") && result.price?.status === "ok" && !result.price.basis) {
+    result.price = { ...result.price, note: `${result.price.note ?? ""} (Priset kunde inte räknas om just nu.)`.trim() };
+    return;
+  }
   if (fresh.status === "unavailable" && result.price && result.price.status === "ok") {
     result.price = { ...result.price, note: `${result.price.note ?? ""} (Priset kunde inte uppdateras: ${fresh.unavailableReason})`.trim() };
     return;

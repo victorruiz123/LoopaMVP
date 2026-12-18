@@ -63,7 +63,7 @@ test("attributeSources lämnar svaret orört när ingen sida kan pekas ut", () =
 });
 
 // 2026-10-28: AI-läget ska inte välja en modell utan rangordna fyra förslag; säljaren ser dem alla. Förslag 2–4 behåller sin egen säkerhet, motivering och sida.
-test("parseAlternatives behåller svarets ordning, tar bort förslag 1 och dubbletter, och kapar vid tre", () => {
+test("parseAlternatives behåller svarets ordning, tar bort förslag 1 och dubbletter, och kapar vid tre kort totalt", () => {
   const clean = cleanExternalLinks(LINKS);
   const raw = [
     { model: "BRANDON", why: "samma som förslag 1", confidence: "high", sourceUrl: null },
@@ -74,7 +74,7 @@ test("parseAlternatives behåller svarets ordning, tar bort förslag 1 och dubbl
     { model: "Fjärde", why: "kommer över kapet", confidence: "low", sourceUrl: null },
   ];
   const out = parseAlternatives(raw, "Brandon", clean);
-  assert.deepEqual(out.map((a) => a.model), ["Quattro", "Palma", "Impulse"]);
+  assert.deepEqual(out.map((a) => a.model), ["Quattro", "Palma"]);
   assert.equal(out[0].why, "armstöd lika höga");
   assert.equal(out[0].confidence, "medium");
   assert.equal(out[0].sourceUrl, "https://www.snug-interiors.co.uk/products/sits-brandon-armchair", "skiljetecknet i slutet av en länk ur löptext tas bort");
@@ -113,14 +113,14 @@ test("parseAlternatives räknar 'Brandon Armchair' som samma modell som förslag
 
 // 2026-11-02: AI-läget listade "NORDVIKEN barstol" och sedan "NORDVIKEN matstol" (samma modell) som förslag 1 och 4, och uppföljningen gav ett femte, SKOGSTA. Strukturerarens lista fick bara
 // innehålla förslag 2–4, så SKOGSTA föll bort och säljaren fick tre kort i stället för fyra. Listan släpper nu in fler, och dubbletten tas bort här.
-test("parseAlternatives hoppar över en modell som redan är förslag 1 (annan höjd) och tar nästa, så att tre återstår", () => {
+test("parseAlternatives hoppar över en modell som redan är förslag 1 (annan höjd) och tar nästa, så att två alternativ återstår", () => {
   const raw = [
     { model: "INGEMAR", why: "utgången", confidence: "medium", sourceUrl: null },
     { model: "ROSENTORP", why: "utgången", confidence: "low", sourceUrl: null },
     { model: "NORDVIKEN", why: "matstolen i samma serie", confidence: "low", sourceUrl: null },
     { model: "SKOGSTA", why: "ur uppföljningen", confidence: "low", sourceUrl: null },
   ];
-  assert.deepEqual(parseAlternatives(raw, "NORDVIKEN", [], "IKEA").map((a) => a.model), ["INGEMAR", "ROSENTORP", "SKOGSTA"]);
+  assert.deepEqual(parseAlternatives(raw, "NORDVIKEN", [], "IKEA").map((a) => a.model), ["INGEMAR", "ROSENTORP"]);
 });
 
 test("clipReason kapar vid en hel mening, annars vid ett ord, och lämnar korta texter orörda", () => {
@@ -170,8 +170,8 @@ test("översättningen av identifieringen: utan måttavsnitt bara förslagens f�
   const svar = ["1. Sits Impulse — hög säkerhet (90 %)", "2. Sits Brandon — medel", "3. Sits Stella — låg", "4. Sits Jenny — låg", "https://sits.eu/collection/impulse/"].join("\n");
   const kort = oversattning(svar);
   assert.equal(kort.helSpec, false);
-  assert.deepEqual(Object.keys((kort.schema as Schema).properties).sort(), ["alternatives", "confidenceReason", "identity"]);
-  assert.deepEqual([...(kort.schema as Schema).required].sort(), ["alternatives", "confidenceReason", "identity"]);
+  assert.deepEqual(Object.keys((kort.schema as Schema).properties).sort(), ["alternatives", "confidencePct", "confidenceReason", "identity"]);
+  assert.deepEqual([...(kort.schema as Schema).required].sort(), ["alternatives", "confidencePct", "confidenceReason", "identity"]);
   // Reglerna för förslagen står kvar ordagrant; reglerna för fält schemat inte har är borta.
   assert.match(kort.system, /identity\.model är förslag 1 utan märket/);
   assert.match(kort.system, /75 % eller mer → high/);
@@ -186,4 +186,30 @@ test("översättningen av identifieringen: utan måttavsnitt bara förslagens f�
   for (const f of ["identity", "dimensions", "materials", "sourcesUsed", "alternatives", "confidenceReason"]) assert.ok(f in p, f);
   assert.match(hel.system, /Mått och material tas bara ur avsnittet "MÅTT OCH MATERIAL FÖR FÖRSLAG 1"/);
   assert.match(hel.system, /sourcesUsed = länkarna svaret stöder sig på/);
+});
+
+test("heltalProcent och forslagLista: AI-lägets egen procent följer med förslaget; ingen procent ger inget fält; orimliga tal ignoreras", async () => {
+  const { heltalProcent, forslagLista } = await import("../server/src/externalIdentify.js");
+  assert.equal(heltalProcent(85), 85);
+  assert.equal(heltalProcent("72 %"), 72);
+  assert.equal(heltalProcent("72,6%"), 73);
+  assert.equal(heltalProcent(null), null);
+  assert.equal(heltalProcent(140), null, "över 100 är inget procenttal");
+  assert.equal(heltalProcent(-5), null);
+  assert.equal(heltalProcent("hög"), null, "ord räknas aldrig om till procent");
+  const lista = forslagLista(
+    "Valen",
+    "high",
+    [
+      { model: "Valen 250", why: null, confidence: "medium", confidencePct: 55, sourceUrl: null },
+      { model: "Elefanten", why: null, confidence: "low", sourceUrl: null },
+    ],
+    [],
+    "Sweef",
+    "",
+    80,
+  );
+  assert.equal(lista.pctEtt, 80, "förslag 1");
+  assert.equal(lista.alternatives[0].confidencePct, 55);
+  assert.ok(!("confidencePct" in lista.alternatives[1]), "inget påhittat tal när svaret saknar procent");
 });

@@ -236,7 +236,7 @@ async function kollaFlodet(): Promise<boolean> {
       : { pa: false, text: `AV — ${varfor}. ${gammal}` };
   } catch (err) {
     const varfor =
-      err instanceof AuthRequiredError ? "du är inte inloggad och servern släpper inte in gäster (LOOPA_SERPAPI_GAST=1)" : ctrl.signal.aborted ? "statusfrågan tog mer än 5 s" : "servern gick inte att nå";
+      err instanceof AuthRequiredError ? "servern svarade 401 (ingen giltig gäst- eller kontotoken)" : ctrl.signal.aborted ? "statusfrågan tog mer än 5 s" : "servern gick inte att nå";
     flode = { pa: false, text: `AV — ${varfor}. ${gammal}` };
   } finally {
     window.clearTimeout(timer);

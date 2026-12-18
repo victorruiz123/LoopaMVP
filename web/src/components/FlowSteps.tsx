@@ -8,12 +8,14 @@ import { useT } from "../lib/i18n";
  * ingenting. En räkning som slutar halvvägs är sämre än ingen, för då vet man inte om den tog
  * slut eller om man gick fel.
  *
- * Fyra steg, inte fem: filmningen ligger före räkningen (den har ingen väg tillbaka och inget
- * val i sig) och annonsen efter den — kortet är vad de fyra stegen blir, inte ett femte.
+ * Tre steg: modellen, frågorna och sedan en enda sida där man kollar skick, mått och pris och säljer.
+ * Fotograferandet ligger före räkningen (det har ingen väg tillbaka och inget val i sig) och annonsen
+ * efter den — kortet är vad de tre stegen blir, inte ett fjärde. (Förut fyra steg: mått, pris och
+ * skick var varsin sida. De är nu EN sida, så räkningen följer med.)
  */
-const FLOW_STEPS = ["Modell", "Mått och specifikationer", "Pris", "Skick"];
+const FLOW_STEPS = ["Modell", "Frågor", "Granska och sälj"];
 
-export type FlowStep = 1 | 2 | 3 | 4;
+export type FlowStep = 1 | 2 | 3;
 
 export default function FlowSteps({ current }: { current: FlowStep }) {
   const t = useT();

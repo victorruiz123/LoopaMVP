@@ -30,7 +30,10 @@ const { applyExternalImages } = await import("../server/src/pipeline/identify.js
 const { registreradKandidatbild } = await import("../server/src/kandidatbild.js");
 const sharp = createRequire(new URL("../server/src/kandidatbild.ts", import.meta.url))("sharp") as typeof import("../server/node_modules/sharp");
 
-const JPEG = await sharp({ create: { width: 400, height: 400, channels: 3, background: { r: 190, g: 175, b: 155 } } }).jpeg().toBuffer();
+const JPEG = await sharp({ create: { width: 400, height: 400, channels: 3, background: { r: 255, g: 255, b: 255 } } })
+  .composite([{ input: await sharp({ create: { width: 220, height: 120, channels: 3, background: { r: 190, g: 175, b: 155 } } }).png().toBuffer(), left: 90, top: 140 }])
+  .jpeg()
+  .toBuffer(); // vit bakgrund: bara sådana bilder får bli kortets bild (vitBakgrund.ts)
 const lokal = (url: string) => `/api/kandidatbild/${createHash("sha1").update(url).digest("hex")}.jpg`;
 async function medFetch(fn: () => Promise<void>): Promise<void> {
   const real = globalThis.fetch;
@@ -220,6 +223,32 @@ async function jobbMedKandidater(kandidater: Array<{ model: string; imageUrl?: s
   return job.id;
 }
 const rad = (alt: string, src: string, source = "Tibergs Möbler", page = "https://tibergsmobler.se/x") => ({ src, alt, w: 600, h: 600, source, page });
+
+// Steg B är AV som förval (2026-12-18, LOOPA_STEG_B=1 sätter på den). Testerna för B nedan slår på den; det här testet tar bort den.
+process.env.LOOPA_STEG_B = "1";
+
+test("steg B är av som förval: ett kort utan bild efter steg A och C får beskedet ingen bild, och Gemini med webbsök anropas aldrig", async () => {
+  const id = await jobbMedKandidater([{ model: "Colin" }, { model: "Alex" }]);
+  const sokta: string[] = [];
+  R.settSokare(async (c: { model: string }) => {
+    sokta.push(c.model);
+    return { image_url: "https://t.test/sits-colin-armchair.jpg", page_url: "https://t.test/sits-colin" };
+  });
+  delete process.env.LOOPA_STEG_B;
+  try {
+    await medFetch(async () => {
+      const r = await applyExternalImages(id, [], { final: true });
+      assert.deepEqual(sokta, [], "B anropades inte");
+      assert.deepEqual(r.set, []);
+    });
+  } finally {
+    process.env.LOOPA_STEG_B = "1";
+    R.settSokare(null);
+  }
+  const job = (await getJob(id))!;
+  assert.deepEqual(job.candidates!.map((c) => c.imageUrl), [null, null]);
+  assert.equal(job.externalImagesPending, false);
+});
 
 test("applyExternalImages med kedjan: C väljer bland raderna som klarat reglerna, B körs bara när appens lista är slutgiltig och bara för modeller som saknar bild, och väntan släpps först efter B", async () => {
   const id = await jobbMedKandidater([{ model: "Impulse", imageUrl: "/api/kandidatbild/frangenA.jpg" }, { model: "Brandon" }, { model: "Colin" }, { model: "Alex" }]);

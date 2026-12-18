@@ -55,15 +55,17 @@ export const EN_MODELL_PER_FORSLAG =
  * EJ MÄTT mot den gamla frågan med många körningar: kontrollera att samma möbel ger samma modeller och att rätt modell kommer med (LOOPA_FORSLAGSREGEL=0 stänger av alla tre meningarna).
  */
 export const STORLEK_I_NAMNET =
-  "Välj själv de fyra förslag du tror mest på. Finns en modell i flera storlekar eller utföranden som skiljer sig åt i mått, till exempel olika diametrar, olika antal sitsar eller olika bredder, ska förslaget skriva ut exakt vilken storlek det gäller direkt i modellnamnet, till exempel \"Zyl Puff Ø70 cm\", \"Djursholm 3-sits\" eller \"Impulse (Bred)\": skriv aldrig bara modellnamnet när det finns flera storlekar. Är du ganska säker på modellen men osäker på vilken storlek den har, ta gärna med flera storlekar av samma modell bland de fyra förslagen, ett förslag per storlek.";
+  "Välj själv de tre förslag du tror mest på. Finns en modell i flera storlekar eller utföranden som skiljer sig åt i mått, till exempel olika diametrar, olika antal sitsar eller olika bredder, ska förslaget skriva ut exakt vilken storlek det gäller direkt i modellnamnet, till exempel \"Zyl Puff Ø70 cm\", \"Djursholm 3-sits\" eller \"Impulse (Bred)\": skriv aldrig bara modellnamnet när det finns flera storlekar. Är du ganska säker på modellen men osäker på vilken storlek den har, ta gärna med flera storlekar av samma modell bland de tre förslagen, ett förslag per storlek.";
 /** Meningarna som ligger sist i frågan. */
 export const FORSLAGSREGLER = `${EN_MODELL_PER_FORSLAG} ${STORLEK_I_NAMNET}`;
 /** Slås av med LOOPA_FORSLAGSREGEL=0 om meningarna visar sig flytta förslagen; då gäller frågan som förut (och koden delar ändå upp "A / B"). */
 const forslagsregelPa = (): boolean => process.env.LOOPA_FORSLAGSREGEL !== "0";
 export const PROMPT = (brand: string | null | undefined, type: string | null | undefined): string => {
   const ord = type ? TYP_ORD[type] : null;
-  const gren = ord && brand ? `${ord.def} på dessa bilder är från ${brand}. Ge 4 förslag på vilka ${brand} ${ord.plur} den kan vara` : brand ? `Denna möbel är av varumärket ${brand}. Ge 4 förslag på vilka modeller den kan vara` : "Ge 4 förslag på vilka modeller möbeln på dessa bilder kan vara";
-  return `${gren}, den mest sannolika först, och ange hur säker du är på varje samt en länk till modellens produktsida. ${AKTUELL_ELLER_UTGANGEN(ord ? ord.def : "Möbeln")}${forslagsregelPa() ? ` ${FORSLAGSREGLER}` : ""}`;
+  // En typ utanför listan (puff, pall, barstol, hylla …) går också in i frågan, i grundform: böjningen ("puffen", "puffar") kan vi inte gissa för okända ord.
+  const fri = !ord && type ? type.trim() : "";
+  const gren = ord && brand ? `${ord.def} på dessa bilder är från ${brand}. Ge 3 förslag på vilka ${brand} ${ord.plur} den kan vara` : fri && brand ? `Möbeln på dessa bilder är en ${fri} från ${brand}. Ge 3 förslag på vilka ${brand}-modeller (${fri}) den kan vara` : brand ? `Denna möbel är av varumärket ${brand}. Ge 3 förslag på vilka modeller den kan vara` : "Ge 3 förslag på vilka modeller möbeln på dessa bilder kan vara";
+  return `${gren}, den mest sannolika först, och ange hur säker du är på varje i procent (till exempel 80 %) samt en länk till modellens produktsida. ${AKTUELL_ELLER_UTGANGEN(ord ? ord.def : "Möbeln")}${forslagsregelPa() ? ` ${FORSLAGSREGLER}` : ""}`;
 };
 /**
  * ANVÄNDS INTE av servern sedan 2026-12-12: AI-läget ställs EN fråga och väljer själv de fyra förslag det tror mest på (aimode.ts identify). Står kvar eftersom den är ett utdrag ur skalets main.js, som
@@ -73,7 +75,7 @@ export const PROMPT = (brand: string | null | undefined, type: string | null | u
 export const MORE_PROMPT = (brand: string | null | undefined, type: string | null | undefined, names: string[]): string => {
   const ord = type ? TYP_ORD[type] : null;
   const lista = names.length > 1 ? `${names.slice(0, -1).join(", ")} och ${names[names.length - 1]}` : names[0] || "de du redan nämnt";
-  return `Ge ${Math.max(1, 4 - names.length)} förslag till på ${brand ? `${brand}-` : ""}${ord ? ord.plur : "modeller"} som den på bilderna kan vara, andra än ${lista}, på samma sätt: modellnamn, hur säker du är och en länk till modellens produktsida. Ta med både aktuella och utgångna modeller och ange om varje förslag är aktuell eller utgången.${forslagsregelPa() ? ` ${EN_MODELL_PER_FORSLAG}` : ""}`;
+  return `Ge ${Math.max(1, 4 - names.length)} förslag till på ${brand ? `${brand}-` : ""}${ord ? ord.plur : "modeller"} som den på bilderna kan vara, andra än ${lista}, på samma sätt: modellnamn, hur säker du är i procent (till exempel 60 %) och en länk till modellens produktsida. Ta med både aktuella och utgångna modeller och ange om varje förslag är aktuell eller utgången.${forslagsregelPa() ? ` ${EN_MODELL_PER_FORSLAG}` : ""}`;
 };
 /**
  * De OLIKA modellerna i svaret (i ordning), vilket format Google än väljer: "1. Sits Brandon", "**2. Stella**", en rad "Sits Impulse" följd av "Sannolikhet: …", eller en TABELL med rader som

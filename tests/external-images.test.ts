@@ -22,7 +22,7 @@ const { pickImageRows, pickReferenceRows, chooseReferenceIndex, arMarknadsplats,
 const { mergeExternalSpec, specHasFacts, waitForExternalSpecs, singleVariantSpec } = await import("../server/src/externalIdentify.js");
 const { settReferensKontroll, glomBildtypsavgoranden, undertypI } = await import("../server/src/candidateType.js");
 const { createJob, getJob, persist } = await import("../server/src/jobStore.js");
-const { applyExternalImages, applyExternalSpecs, expectExternalSpecs } = await import("../server/src/pipeline/identify.js");
+const { applyExternalImages, applyExternalSpecs, expectExternalSpecs, bindaSenaLankbilder } = await import("../server/src/pipeline/identify.js");
 const sharp = createRequire(new URL("../server/src/kandidatbild.ts", import.meta.url))("sharp") as typeof import("../server/node_modules/sharp");
 
 const row = (alt: string, src = `https://encrypted-tbn0.gstatic.com/images?q=${encodeURIComponent(alt)}`, w = 225, h = 225) => ({ src, alt, w, h });
@@ -83,7 +83,11 @@ test("mergeExternalSpec: identiteten från identifieringen, mått och material f
 
 // ── servern tar emot rådatan ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-const JPEG = await sharp({ create: { width: 400, height: 400, channels: 3, background: { r: 190, g: 175, b: 155 } } }).jpeg().toBuffer();
+// Produktbild mot vit bakgrund (en beige "soffa" på vitt): bara sådana bilder får bli kortets bild (server/src/vitBakgrund.ts).
+const JPEG = await sharp({ create: { width: 400, height: 400, channels: 3, background: { r: 255, g: 255, b: 255 } } })
+  .composite([{ input: await sharp({ create: { width: 220, height: 120, channels: 3, background: { r: 190, g: 175, b: 155 } } }).png().toBuffer(), left: 90, top: 140 }])
+  .jpeg()
+  .toBuffer();
 const lokal = (url: string) => `/api/kandidatbild/${createHash("sha1").update(url).digest("hex")}.jpg`;
 
 async function medFetch(fn: () => Promise<void>): Promise<void> {
@@ -309,6 +313,76 @@ test("applyExternalImages: en matstol godkänns inte för en barstol, och final 
   assert.equal(job.candidates![0].imageUrl, lokal("https://t.test/nord-bar.jpg"));
   assert.equal(job.candidates![1].imageUrl, null, "final: Stefan fick aldrig någon bild, och det är nu ett besked");
   assert.equal(job.externalImagesPending, false);
+});
+
+// ── steg L:s sena svar (2026-12-17, Bolia Zyl) ────────────────────────────────────────────────────────────────────────────────────────────
+
+test("steg L:s sena svar: en produktsida som blir klar EFTER taket skrivs in på kortet, final väntar in den i stället för att fråga B, och en syskonstorlek får bilden utan källänk", async () => {
+  // Fältprov: ett långsamt bildval hos Gemini (14,7 s) gjorde att fyra produktsidor som blev klara några sekunder efter taket kastades, och korten stod tomma trots att sidorna fanns.
+  const id = await jobbMedKandidater(["Zyl Ø70 cm", "Zyl Ø50 cm", "Zyl Ø90 cm", "Zyl Ø30 cm"]);
+  const j0 = (await getJob(id))!;
+  j0.candidates![3].imageUrl = "/api/kandidatbild/redan.jpg";
+  j0.externalImagesPending = true;
+  await persist(j0);
+  const refs = j0.candidates!.filter((c) => !c.imageUrl).map((c) => ({ brand: "Bolia", model: c.model, productType: "fåtölj", undertyp: null, sourceUrl: null, citerade: [], utforande: null })) as never[];
+  const sida = (m: string) => (m.includes("70") ? "https://shop.test/zyl-puff-o70" : "https://shop.test/zyl-puff-o50");
+  const bild = (m: string) => lokal(`https://shop.test/${m.replace(/\W+/g, "")}.jpg`);
+  const deps = {
+    // Ø70 och Ø50 hittar var sin sida, Ø90 hittar bara Ø50-sidan (ingen egen). Ø30 har redan en bild och frågas inte.
+    los: async (c: { model: string }) => {
+      await new Promise((ok) => setTimeout(ok, c.model.includes("70") ? 90 : 40));
+      return { url: bild(c.model), source: sida(c.model), steg: "A" as const };
+    },
+    storlek: async (model: string, url: string) => ((model.includes("70") && url.endsWith("o70")) || (model.includes("50") && url.endsWith("o50")) ? ("samma" as const) : ("annan" as const)),
+  };
+  const sen = bindaSenaLankbilder(id, refs, [], new Set(), deps as never);
+  // Slutskedet kommer INNAN de sena sidorna är klara: det ska vänta in dem, inte ge korten beskedet "ingen bild".
+  const r = await applyExternalImages(id, [], { final: true });
+  await sen;
+  const job = (await getJob(id))!;
+  const by = (m: string) => job.candidates!.find((c) => c.model === m)!;
+  assert.equal(by("Zyl Ø70 cm").imageUrl, bild("Zyl Ø70 cm"), "bilden som kom efter taket hamnade på kortet");
+  assert.equal(by("Zyl Ø70 cm").sourceUrl, "https://shop.test/zyl-puff-o70");
+  assert.equal(by("Zyl Ø50 cm").imageUrl, bild("Zyl Ø50 cm"));
+  assert.equal(by("Zyl Ø50 cm").sourceUrl, "https://shop.test/zyl-puff-o50");
+  assert.ok([bild("Zyl Ø50 cm"), bild("Zyl Ø90 cm")].includes(by("Zyl Ø90 cm").imageUrl!), "Ø90 fick Ø50-sidans bild (lånad eller hämtad): samma modell, annan storlek");
+  assert.equal(by("Zyl Ø90 cm").sourceUrl ?? null, null, "men Ø50-sidan är inte Ø90:s källa");
+  assert.equal(by("Zyl Ø90 cm").imageSource ?? null, null);
+  assert.equal(by("Zyl Ø30 cm").imageUrl, "/api/kandidatbild/redan.jpg", "en bild som redan finns skrivs aldrig över");
+  assert.ok(!r.none.includes("Zyl Ø70 cm"), "final har inte kvar beskedet ingen bild för kort som fick en");
+  assert.equal(job.externalImagesPending, false);
+  assert.equal(job.candidates!.filter((c) => c.imageUrl === null).length, 0, "ingen fick beskedet ingen bild");
+});
+
+test("steg L:s sena svar: en lånad bild eller en bild ur bildsökningen byts mot kortets egen verifierade sida, men en bild från egen sida rörs aldrig och en annan storleks sida ersätter aldrig något", async () => {
+  const id = await jobbMedKandidater(["Zyl Ø50 cm", "Zyl Ø70 cm", "Zyl Ø90 cm", "Zyl Ø30 cm"]);
+  const j0 = (await getJob(id))!;
+  // Ø50 har lånat Ø70:s bild (utan källa), Ø70 har en egen (bild och källa är samma sida), Ø90 har en bild ur bildsökningen, Ø30 likaså men dess sida är en annan storleks.
+  j0.candidates![0].imageUrl = "/api/kandidatbild/lanad.jpg";
+  j0.candidates![0].imageSource = null;
+  j0.candidates![1].imageUrl = "/api/kandidatbild/egen70.jpg";
+  j0.candidates![1].imageSource = "https://shop.test/zyl-puff-o70";
+  j0.candidates![1].sourceUrl = "https://shop.test/zyl-puff-o70";
+  j0.candidates![2].imageUrl = "/api/kandidatbild/sok90.jpg";
+  j0.candidates![2].imageSource = "https://annan.test/zyl";
+  j0.candidates![3].imageUrl = "/api/kandidatbild/sok30.jpg";
+  j0.candidates![3].imageSource = "https://annan.test/zyl30";
+  await persist(j0);
+  const refs = j0.candidates!.map((c) => ({ brand: "Bolia", model: c.model, productType: "fåtölj", undertyp: null, sourceUrl: null, citerade: [], utforande: null })) as never[];
+  const deps = {
+    los: async (c: { model: string }) => ({ url: lokal(`https://shop.test/${c.model.replace(/\W+/g, "")}.jpg`), source: `https://shop.test/zyl-${c.model.match(/\d+/)![0]}`, steg: "A" as const }),
+    storlek: async (model: string) => (model.includes("30") ? ("annan" as const) : ("samma" as const)),
+  };
+  await bindaSenaLankbilder(id, refs, [], new Set(), deps as never);
+  const job = (await getJob(id))!;
+  const by = (m: string) => job.candidates!.find((c) => c.model === m)!;
+  assert.equal(by("Zyl Ø50 cm").imageUrl, lokal("https://shop.test/Zyl50cm.jpg"), "den lånade bilden ersattes av kortets egen");
+  assert.equal(by("Zyl Ø50 cm").sourceUrl, "https://shop.test/zyl-50", "och kortet fick sin egen länk");
+  assert.equal(by("Zyl Ø70 cm").imageUrl, "/api/kandidatbild/egen70.jpg", "en bild från kortets egen sida skrivs aldrig över");
+  assert.equal(by("Zyl Ø90 cm").imageUrl, lokal("https://shop.test/Zyl90cm.jpg"), "en bild ur bildsökningen byts mot den verifierade produktsidans");
+  assert.equal(by("Zyl Ø90 cm").sourceUrl, "https://shop.test/zyl-90");
+  assert.equal(by("Zyl Ø30 cm").imageUrl, "/api/kandidatbild/sok30.jpg", "en annan storleks sida ersätter aldrig en bild kortet redan har");
+  assert.equal(by("Zyl Ø30 cm").imageSource, "https://annan.test/zyl30");
 });
 
 // ── variant, mått, material och nypris för modellen SÄLJAREN VALDE (2026-11-02) ─────────────────────────────────────────────────────────

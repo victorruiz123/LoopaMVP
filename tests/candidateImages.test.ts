@@ -43,9 +43,11 @@ const sharp = createRequire(new URL("../server/src/kandidatbild.ts", import.meta
  * den och skalar den — det är den hämtningen som ÄR kontrollen (se kandidatbild.ts) — så en tom
  * kropp betyder "ingen bild" och varenda prov hade fallit. 600 px, alltså över spärren mot ikoner.
  */
+// En möbel (beige) på vit bakgrund, som en riktig produktbild: registret prövar vitkontrollen när en post läses (kandidatbild.ts), så en enfärgad beige ruta skulle aldrig komma ur registret.
 const BILDBYTES = await sharp({
-  create: { width: 600, height: 450, channels: 3, background: { r: 190, g: 175, b: 155 } },
+  create: { width: 600, height: 450, channels: 3, background: { r: 255, g: 255, b: 255 } },
 })
+  .composite([{ input: await sharp({ create: { width: 400, height: 200, channels: 3, background: { r: 190, g: 175, b: 155 } } }).png().toBuffer(), left: 100, top: 125 }])
   .jpeg()
   .toBuffer();
 

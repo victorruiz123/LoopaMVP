@@ -54,6 +54,7 @@ Alla i `server/.env`, se `server/.env.example`.
 | `PRICE_ENGINE_API_KEY` | nej | Bara om prismotorn startats med en nyckel satt. |
 | `PRICE_ENGINE_TIMEOUT_MS` | nej | Hur länge vi väntar på ett prissvar, standard 45000. |
 | `PRICE_ENGINE_USE_IMAGE` | nej | `1` skickar en bildruta för möbeltypsklassning. Av som standard, se nedan. |
+| `LOOPA_AUTOGODKANN` | nej | `1` godkänner annonser utan människa när annonsgranskaren sagt ja utan anmärkningar och inget annat talar emot (se `server/src/autoGodkannande.ts`). **Av som standard** — att gå ut på Tradera, Blocket och i butiken är utåtriktat. |
 
 ## Facebook-distribution
 

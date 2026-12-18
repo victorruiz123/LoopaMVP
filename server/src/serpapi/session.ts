@@ -123,6 +123,27 @@ export function storeImage(buf: Buffer, mime: string): string {
   return name;
 }
 
+/**
+ * Lägger ut ett foto (base64, med eller utan data-URL-huvud) på samma öppna adress som identifieringens bild, för frågor som inte ligger i ett identifieringssamtal (prisfrågan).
+ * Null när ingen publik adress finns, bilden inte går att läsa eller inte är en bildtyp vi släpper ut (en påhittad typ hade blivit en sida på vår domän).
+ */
+export function publiceraBild(base64: string | null | undefined): string | null {
+  const base = publicBase();
+  if (!base || !base64) return null;
+  const buf = Buffer.from(base64.replace(/^data:[^,]*,/, ""), "base64");
+  if (buf.length < 200 || buf.length > 12 * 1024 * 1024) return null;
+  const mime =
+    buf[0] === 0xff && buf[1] === 0xd8
+      ? "image/jpeg"
+      : buf.subarray(0, 4).toString("hex") === "89504e47"
+        ? "image/png"
+        : buf.subarray(0, 4).toString("latin1") === "RIFF" && buf.subarray(8, 12).toString("latin1") === "WEBP"
+          ? "image/webp"
+          : null;
+  if (!mime) return null;
+  return `${base}/api/serpapi/img/${storeImage(buf, mime)}`;
+}
+
 export function getImage(name: string): { buf: Buffer; mime: string } | null {
   const im = images.get(name);
   if (!im || im.exp < Date.now()) return null;
@@ -151,11 +172,16 @@ export function publicBase(): string | null {
 }
 
 /**
- * Får en gäst (inte inloggad) använda SerpApi-flödet? Ja, som förval: gäster har samma flöde som inloggade (2026-11-25), och loopa.nu släpper igenom /api/serpapi (2026-12-11).
- * Varje samtal kostar sökningar och en gästtoken går att hämta hur många gånger som helst, så LOOPA_SERPAPI_GAST=0 stänger för gäster. Taket per ägare och dygnstaket gäller alla.
+ * Får en gäst (inte inloggad) använda SerpApi-flödet? ALLTID JA (2026-12-16, på säljarens uttryckliga krav): alla, gäst eller inloggad, ska ha det riktiga flödet.
+ *
+ * Förut var svaret nej i drift och ja bara på en utvecklingsserver (LOOPA_SERPAPI_GAST styrde). Det gav två olika flöden: den som testade lokalt fick SerpApi, medan gäster på loopa.nu
+ * fick den gamla vägen (servern identifierar och söker bilder själv) — och det är där modellvalets bilder aldrig kom. Miljövariabeln LOOPA_SERPAPI_GAST läses därför inte längre.
+ *
+ * Kostnaden begränsas av dygnstaket (SERPAPI_DAILY_CAP, förval 200 sökningar för hela servern): är det nått svarar `serpApiEnabled` nej och webben går den vanliga vägen.
+ * En gästtoken går att hämta hur många gånger som helst, så taket är det enda som stoppar en missbrukare; per-konto-taket (ownerSessionCap) gäller bara inloggade.
  */
-export function serpApiForGuests(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.LOOPA_SERPAPI_GAST?.trim() !== "0";
+export function serpApiForGuests(_env: NodeJS.ProcessEnv = process.env): boolean {
+  return true;
 }
 
 // --- Taken ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------

@@ -28,7 +28,7 @@ import { useT } from "../lib/i18n";
  * säljaren ser är det som nu står i annonsen.
  */
 
-export type GuideSteg = "capture" | "signup" | "identify" | "specs" | "price" | "analysis" | "result" | "listing";
+export type GuideSteg = "capture" | "signup" | "identify" | "specs" | "review" | "price" | "analysis" | "result" | "listing";
 
 const STEG: Record<GuideSteg, { oppning: string; forslag: string[] }> = {
   capture: {
@@ -46,6 +46,10 @@ const STEG: Record<GuideSteg, { oppning: string; forslag: string[] }> = {
   specs: {
     oppning: "Kontrollera måtten och uppgifterna. De står i annonsen och avgör om möbeln passar hos köparen.",
     forslag: ["Var mäter jag?", "Jag vet inte måtten", "Varför behövs måtten?"],
+  },
+  review: {
+    oppning: "Här ser du skick, mått och pris på en och samma sida. Rätta det som är fel — resten går ut som det står. Trycker du på Sälj med Loopa lägger vi ut annonsen och sköter resten.",
+    forslag: ["Var mäter jag?", "Hur räknas priset?", "Vad får jag ut?"],
   },
   price: {
     oppning: "Välj pris. Vi föreslår ett startpris ur marknadsvärdet för just det här skicket, och du bestämmer hur lågt det får gå.",
