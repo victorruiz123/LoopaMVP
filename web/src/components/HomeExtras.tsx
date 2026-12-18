@@ -11,7 +11,7 @@ import MobelParad from "./MobelParad";
  *
  *   - "Fota möbeln – Loopa gör resten."   (fota, aldrig filma)
  *   - "Du möter aldrig köparen."
- *   - "Aktiva i hela Sverige."            (bandet; leveransområdet står kvar där det är ett löfte: Butik och köpflödet)
+ *   - "Hemleverans i Stockholms län."     (alltid med geografin)
  *   - "20 %, högst 1 000 kr. Säljs den inte kostar det inget."
  *
  * Inga priser, inga tider, inga siffror om försäljning. "SÅLD"-märket är en bild av ett utfall, inte
@@ -93,7 +93,7 @@ export function Band() {
     t("Loopa gör resten"),
     t("Du möter aldrig köparen"),
     t("{procent} %, högst {tak}", { procent: LOOPA_PERCENT, tak: formatSek(LOOPA_FEE_CAP_SEK) }),
-    t("Aktiva i hela Sverige"),
+    t("Hemleverans i Stockholms län"),
   ];
   // Två identiska hälften — animationen flyttar 50 %, så skarven syns aldrig.
   const halva = (nyckel: string, dold: boolean) => (

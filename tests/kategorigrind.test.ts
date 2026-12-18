@@ -25,10 +25,16 @@ const KB = await import("../server/src/kandidatbild.js");
 const { forberedGoogleBilder, valjGoogleBilder } = await import("../server/src/serpapi/bildrader.js");
 const sharp = createRequire(new URL("../server/src/kandidatbild.ts", import.meta.url))("sharp") as typeof import("../server/node_modules/sharp");
 
-const JPEG = await sharp({ create: { width: 400, height: 400, channels: 3, background: { r: 190, g: 175, b: 155 } } }).jpeg().toBuffer();
+// Produktbild mot vit bakgrund (en beige "soffa" på vitt): bara sådana bilder får bli kortets bild (server/src/vitBakgrund.ts).
+const JPEG = await sharp({ create: { width: 400, height: 400, channels: 3, background: { r: 255, g: 255, b: 255 } } })
+  .composite([{ input: await sharp({ create: { width: 200, height: 150, channels: 3, background: { r: 190, g: 175, b: 155 } } }).png().toBuffer(), left: 100, top: 125 }])
+  .jpeg()
+  .toBuffer();
 const lokal = (url: string) => `/api/kandidatbild/${createHash("sha1").update(url).digest("hex")}.jpg`;
 /** Breda möbler (soffa, bord, säng) går originalvägen, som sparar under ett eget namn. */
 const lokalBred = (url: string) => lokal(`original:${url}`);
+/** Bilder ur butikssidor (steg A): originalet prövas mot vitt och trimmas till 4:3 (kandidatbild.lokalVitProduktbild). */
+const lokalVit = (url: string) => lokal(`vit:${url}`);
 
 /** Låtsasnätet: varje adress ger samma bild, och varje hämtning räknas. */
 async function medFetch<T>(fn: (hamtade: string[]) => Promise<T>): Promise<T> {
@@ -301,11 +307,11 @@ test("steg L: produktsidan har både fåtöljens och soffans bild — den som vi
   const fotolj = "https://cdn.test/sd/stockholm-1.jpg";
   const soffbild = "https://cdn.test/sd/stockholm-2.jpg";
   R.settSidhamtare(async (url) => R.lasSida(`<html><head><title>Stockholm | Soffadirekt</title><meta property="og:image" content="${fotolj}"><meta name="twitter:image" content="${soffbild}"></head></html>`, url));
-  visar({ [lokalBred(fotolj)]: "fatolj", [lokalBred(soffbild)]: "soffa" });
+  visar({ [lokalVit(fotolj)]: "fatolj", [lokalVit(soffbild)]: "soffa" });
   R.settBildvaljare(async () => 0);
   const t = await medFetch(() => L.losFranLankar(soffa("Soffadirekt", "Stockholm", lank), [lank], "job-k1"));
   assert.equal(t?.steg, "A");
-  assert.equal(t?.url, lokalBred(soffbild), "soffan, inte fåtöljen");
+  assert.equal(t?.url, lokalVit(soffbild), "soffan, inte fåtöljen");
 });
 
 test("steg L: en produktsida som i titeln eller brödsmulan gäller modellens ANDRA kategori avvisas — soffan får ingen bild härifrån", async () => {
@@ -362,7 +368,7 @@ test("bildtestet: visar ingen av raderna rätt kategori får modellen ingen bild
 
 // ── Registret ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-test("registret: poster från före kategorigrinden (register.v5.json) gäller inte längre; nya skrivs till register.v7.json", async () => {
+test("registret: poster från före kategorigrinden (register.v5.json) gäller inte längre; nya skrivs till register.v8.json", async () => {
   const dir = process.env.LOOPA_KANDIDATBILDER_DIR!;
   mkdirSync(dir, { recursive: true });
   const url = await medFetch(() => KB.lokalKandidatbild("https://cdn.test/reg/a.jpg"));
@@ -402,4 +408,59 @@ test("sidor om en annan möbeltyp eller en annan modell blir inte ett korts sida
   assert.deepEqual(kat, [lankar[1], lankar[3]]);
   assert.deepEqual(L.lankarForKort(kat, "Djursholm", modeller), []);
   assert.deepEqual(L.lankarForKort(kat, "Portofino", modeller), [lankar[1]]);
+});
+
+// ── Vit bakgrund (vitBakgrund.ts) ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const VB = await import("../server/src/vitBakgrund.js");
+
+test("vitBakgrund: produktbild mot vitt (och genomskinlig png) är vit; miljöbild, beige vägg och svart bakgrund är det inte", async () => {
+  const sofa = await sharp({ create: { width: 220, height: 120, channels: 3, background: { r: 190, g: 175, b: 155 } } }).png().toBuffer();
+  const pa = (bg: { r: number; g: number; b: number }) =>
+    sharp({ create: { width: 400, height: 400, channels: 3, background: bg } }).composite([{ input: sofa, left: 90, top: 140 }]).jpeg().toBuffer();
+  assert.equal((await VB.vitBakgrund(await pa({ r: 255, g: 255, b: 255 }))).vit, true, "vit bakgrund");
+  assert.equal((await VB.vitBakgrund(await pa({ r: 247, g: 247, b: 247 }))).vit, true, "nästan vit (skuggfri studio) duger");
+  assert.equal((await VB.vitBakgrund(await pa({ r: 205, g: 188, b: 172 }))).vit, false, "beige vägg");
+  assert.equal((await VB.vitBakgrund(await pa({ r: 0, g: 0, b: 0 }))).vit, false, "svart bakgrund");
+  assert.equal((await VB.vitBakgrund(await pa({ r: 220, g: 220, b: 220 }))).vit, false, "grå vägg");
+  const genomskinlig = await sharp({ create: { width: 400, height: 400, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } }).composite([{ input: sofa, left: 90, top: 140 }]).png().toBuffer();
+  assert.equal((await VB.vitBakgrund(genomskinlig)).vit, true, "genomskinlig bakgrund visas mot vitt");
+  // Miljöbild: möbeln fyller hela bilden, ramen är mörk/färgad.
+  const miljo = await sharp({ create: { width: 400, height: 400, channels: 3, background: { r: 80, g: 110, b: 70 } } }).composite([{ input: sofa, left: 90, top: 140 }]).jpeg().toBuffer();
+  assert.equal((await VB.vitBakgrund(miljo)).vit, false, "miljöbild");
+  assert.equal((await VB.vitBakgrund(Buffer.from("inte en bild"))).vit, false, "går inte att läsa: hellre ingen bild");
+  // Fältprov 2026-12-16: en vit soffa på svart bakgrund, i en kvadrat med vit kant (en miniatyr av ett genomskinligt original). Ramen är vit, men bilden har en bakgrund.
+  const vitSofa = await sharp({ create: { width: 160, height: 90, channels: 3, background: { r: 235, g: 232, b: 226 } } }).png().toBuffer();
+  const svartRuta = await sharp({ create: { width: 400, height: 400, channels: 3, background: { r: 255, g: 255, b: 255 } } })
+    .composite([{ input: await sharp({ create: { width: 230, height: 330, channels: 3, background: { r: 0, g: 0, b: 0 } } }).png().toBuffer(), left: 85, top: 35 }, { input: vitSofa, left: 120, top: 160 }])
+    .jpeg()
+    .toBuffer();
+  assert.equal((await VB.vitBakgrund(svartRuta)).vit, false, "vit ram runt en svart bakgrundsruta");
+  // En svart soffa som fyller sin rektangel på vit bakgrund är en produktbild och ska inte falla.
+  const svartSofa = await sharp({ create: { width: 400, height: 400, channels: 3, background: { r: 255, g: 255, b: 255 } } })
+    .composite([{ input: await sharp({ create: { width: 300, height: 130, channels: 3, background: { r: 25, g: 25, b: 25 } } }).png().toBuffer(), left: 50, top: 130 }])
+    .jpeg()
+    .toBuffer();
+  assert.equal((await VB.vitBakgrund(svartSofa)).vit, true, "svart soffa på vitt duger");
+});
+
+test("valjBland: en bild med bakgrund (miljöbild, beige vägg) kommer aldrig förbi; vit bakgrund gör det; nödbromsen LOOPA_VIT_BAKGRUND=0 släpper igenom", async () => {
+  visar({});
+  R.settBildvaljare(async () => 0);
+  const kallor = [{ src: "https://cdn.test/vit/a.jpg", titel: "Stockholm soffa | Soffadirekt" }];
+  const beige = await sharp({ create: { width: 400, height: 400, channels: 3, background: { r: 205, g: 188, b: 172 } } })
+    .composite([{ input: await sharp({ create: { width: 220, height: 120, channels: 3, background: { r: 190, g: 175, b: 155 } } }).png().toBuffer(), left: 90, top: 140 }])
+    .jpeg()
+    .toBuffer();
+  const real = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(beige, { status: 200, headers: { "content-type": "image/jpeg" } })) as unknown as typeof fetch;
+  try {
+    assert.equal(await R.valjBland(R.valjCtx(soffa("Soffadirekt", "Stockholm")), kallor), null, "beige bakgrund avvisas");
+    process.env.LOOPA_VIT_BAKGRUND = "0";
+    assert.ok(await R.valjBland(R.valjCtx(soffa("Soffadirekt", "Stockholm")), kallor), "nödbromsen: släpps igenom");
+  } finally {
+    delete process.env.LOOPA_VIT_BAKGRUND;
+    globalThis.fetch = real;
+  }
+  assert.ok(await medFetch(() => R.valjBland(R.valjCtx(soffa("Soffadirekt", "Stockholm")), [{ src: "https://cdn.test/vit/b.jpg", titel: "Stockholm soffa | Soffadirekt" }])), "vit bakgrund duger");
 });

@@ -188,7 +188,7 @@ function PriceSection({ price }: { price: PriceEstimate }) {
     <TechSection title={t("Prissättning")}>
       <dl className="tech-kv">
         <Row k={t("Intervall")} v={`${formatSek(price.low)} — ${formatSek(price.default)} — ${formatSek(price.high)}`} />
-        <Row k={t("Underlag")} v={`${price.matchCount} annonser`} />
+        <Row k={t("Underlag")} v={price.method === "ai" ? `Googles AI-läge, ${price.matchCount} källor` : `${price.matchCount} annonser`} />
         <Row k={t("Möbeltyp")} v={`${price.variant?.map((v) => t(variantLabel(v))).join(", ") || "—"}${price.variantMethod ? ` (${price.variantMethod})` : ""}`} />
         <Row k={t("Säkerhet")} v={(price.confidence && t(CONFIDENCE_LABELS[price.confidence])) ?? price.confidence ?? "—"} />
         <Row
@@ -196,7 +196,9 @@ function PriceSection({ price }: { price: PriceEstimate }) {
           v={
             price.damageDeduction
               ? `${(price.damageDeduction * 100).toFixed(0)} % över ${valued.length} värderad(e) post(er)`
-              : "inget"
+              : price.method === "ai"
+                ? "ingår i AI-lägets bedömning"
+                : "inget"
           }
         />
         <Row k={t("Svarstid")} v={`${(price.latencyMs / 1000).toFixed(1)} s`} />

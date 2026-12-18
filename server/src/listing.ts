@@ -348,7 +348,7 @@ export async function callSellerGenerate(
     if (body.ok && body.kind === "needs_selection") {
       return {
         kind: "needs_selection",
-        candidates: (body.candidates ?? []).slice(0, 4),
+        candidates: (body.candidates ?? []).slice(0, 3),
         sources: body.sources ?? [],
         researchText: body.researchText ?? "",
       };

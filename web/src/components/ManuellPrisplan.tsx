@@ -28,7 +28,7 @@ function heltal(v: string): number | null {
   return siffror ? Number(siffror) : null;
 }
 
-export default function ManuellPrisplan({ jobId, initial }: { jobId: string; initial: PriceLadder | null }) {
+export default function ManuellPrisplan({ jobId, initial, onSaved }: { jobId: string; initial: PriceLadder | null; onSaved?: () => void }) {
   const t = useT();
   const { lang } = useLang();
   const [start, setStart] = useState(initial ? String(initial.startPrice) : "");
@@ -73,12 +73,14 @@ export default function ManuellPrisplan({ jobId, initial }: { jobId: string; ini
         sparat.current = signatur;
         setStatus("saved");
         setFel(null);
+        onSaved?.();
       } catch (err) {
         setStatus("error");
         setFel(err instanceof Error ? err.message : String(err));
       }
     }, 600);
     return () => window.clearTimeout(timer);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobId, komplett, s, g, p]);
 
   const steg = komplett ? ladderRungs(roundToRung(s!), Math.min(roundToRung(g!), roundToRung(s!)), p! / 100) : [];

@@ -9,10 +9,15 @@
  * ett bestämt ställe och trycka av, så etiketten är något vi frågat efter — och den följer med bilden hela
  * vägen in i besiktningen (se server/src/pipeline/inspect.ts, describeImages).
  *
- * MINST FEM, OCH DET ÄR KÄRNAN: omslag, framifrån, vänster, baksida, höger. Ovanifrån och närbild är valfria,
- * och i slutet går det att lägga till fler (upp till MAX_PHOTOS). Varje steg går att hoppa över — kravet
- * prövas först när säljaren går vidare, inte vid varje steg. Ett formulär som stoppar en vid första
- * "hoppa över" hade gjort guiden till något man tvingas igenom.
+ * FEM BILDER, OCH INGET MER I GUIDEN: omslag, framifrån, vänster, baksida, höger. Efter den femte går guiden
+ * rakt till granskningen, där säljaren kan lägga till fler (närbilder, ovanifrån, skador — upp till
+ * MAX_PHOTOS) eller bara trycka "Fortsätt". Ovanifrån och närbild var förut två egna valfria steg, och
+ * eftersom guiden gick igenom ALLA steg fick den som hade fem bilder ändå trycka "Hoppa över" och "Klar"
+ * innan granskningen (två tryck utan innehåll, mitt i det mest avgörande ögonblicket i flödet). Nu är de
+ * extra bilder bland de andra: de finns kvar för den som vill, och kostar ingen annan något.
+ *
+ * Varje steg går att hoppa över — kravet prövas först när säljaren går vidare, inte vid varje steg. Ett
+ * formulär som stoppar en vid första "hoppa över" hade gjort guiden till något man tvingas igenom.
  */
 
 import { OMSLAGSSTATION, PHOTO_STATIONS, type PhotoStation } from "./photoStations";
@@ -27,7 +32,7 @@ export const MIN_PHOTOS = 5;
 export const MAX_PHOTOS = 10;
 
 export interface GuideStep extends PhotoStation {
-  /** Ingår i kärnan på fem. Valfria steg är ovanifrån och närbild. */
+  /** Ingår i kärnan på fem. Alla guidens steg är kärna; fältet finns kvar för extra bilden (EXTRA_STEP), som inte är det. */
   core: boolean;
   /**
    * Kort namn för stegraden och översikten, där sju steg delar en telefonbredd (≈47 px var). `label` är det som
@@ -84,17 +89,24 @@ const COPY: Record<string, { title: string; instruction: string }> = {
   },
 };
 
-const NOT_CORE = new Set(["top", "closeup"]);
+/**
+ * Stegen guiden går: omslaget, sedan varvet — fem bilder, och sedan är guiden slut.
+ *
+ * `top` och `closeup` finns kvar i PHOTO_STATIONS (EXTRA_STEP bygger på närbildens), men är inte steg:
+ * se rubriken ovan.
+ */
+const GUIDE_IDS = new Set(["cover", "front", "left", "back", "right"]);
 
-/** Stegen i den ordning guiden går dem: omslaget först, sedan varvet, sedan de två valfria. */
-export const GUIDE_STEPS: GuideStep[] = [OMSLAGSSTATION, ...PHOTO_STATIONS].map((s) => ({
-  ...s,
-  ...(COPY[s.id] ?? {}),
-  core: !NOT_CORE.has(s.id),
-  short: SHORT[s.id] ?? s.label,
-  // Det som visas som "valfri" i PhotoGuide: samma sak som att inte vara kärna.
-  required: !NOT_CORE.has(s.id),
-}));
+/** Stegen i den ordning guiden går dem: omslaget först, sedan varvet. */
+export const GUIDE_STEPS: GuideStep[] = [OMSLAGSSTATION, ...PHOTO_STATIONS]
+  .filter((s) => GUIDE_IDS.has(s.id))
+  .map((s) => ({
+    ...s,
+    ...(COPY[s.id] ?? {}),
+    core: true,
+    short: SHORT[s.id] ?? s.label,
+    required: true,
+  }));
 
 /**
  * En extra bild, lagd till i slutet. Står utanför stegtabellen: den har inget "ställe" att stå på, och

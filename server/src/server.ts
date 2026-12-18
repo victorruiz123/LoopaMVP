@@ -25,6 +25,7 @@ import { AuthUnavailableError } from "./supabaseAuth.js";
 import { estimatePrice, repriceResult, synkaStolpris } from "./pricing.js";
 import { MAX_ANTAL_STOLAR } from "./stolPris.js";
 import { classifyAttribute } from "./research/attributeKinds.js";
+import { renaTyp } from "./candidateType.js";
 import { applyExternalIdentification, applyExternalImages, applyExternalSpecs, expectExternalSpecs, failExternalIdentification, finalizeWithModel, findMoreCandidates, furnitureTypeOf, runIdentify } from "./pipeline/identify.js";
 import type { Resolution } from "./listing.js";
 import { assessAddedPhoto } from "./pipeline/addFromPhoto.js";
@@ -35,7 +36,8 @@ import { GUIDE_MIN_PHOTOS, JOB_DEADLINE_MS, MAX_IMAGES_PER_JOB, MIN_PHOTOS_FOR_G
 import { distExists, serveStatic } from "./static.js";
 import { markTraderaPending, planTraderaPublish } from "./integrations/tradera/publish.js";
 import { getTraderaLage, traderaConfigured } from "./integrations/tradera/tradera.js";
-import { makePriceLadder, startPriceLadderScheduler } from "./priceLadder.js";
+import { begransaPlan, makePriceLadder, startPriceLadderScheduler } from "./priceLadder.js";
+import { kontrolleraPrisplan } from "./priceLimits.js";
 import { coverFirst, resolveCoverImageId } from "./pipeline/cover.js";
 import { loopaIdFor } from "./loopaId.js";
 import { maRoraJobb } from "./jobbGrind.js";
@@ -153,6 +155,16 @@ async function regradeAndReprice(job: ConditionJob, kalla: "saljare" | "granskni
   // upp måste bunten vägas in igen, annars sjunker priset till en sjättedel av en rättelse som
   // bara gällde en repa.
   await synkaStolpris(job.id);
+
+  // Priset kan ha sjunkit efter att säljaren valt sitt spann (en skada tillkom): en plan som inte startats flyttas in i det nya prisets gränser (priceLimits.ts), så att startpriset aldrig står över
+  // det nya taket. EFTER stolsbunten: det är buntens pris planen gäller, och mot ett styckpris hade en plan för fyra stolar klampats till en.
+  if (job.priceLadder) {
+    const inom = begransaPlan(job.priceLadder, job.result.price);
+    if (inom) {
+      job.priceLadder = inom;
+      await persist(job);
+    }
+  }
 
   const efterBetyg = job.result.grade?.grade ?? null;
   const efterPris = job.result.price?.default ?? null;
@@ -678,6 +690,11 @@ async function tillampaPrisplan(
   });
   if ("error" in ladder) return { error: ladder.error, status: 400 };
 
+  // Gränserna (priceLimits.ts): vi vill att möblerna blir sålda, så startpriset får inte ligga över vad liknande möbler går för, och golvet inte så lågt att försäljningen knappt är värd att göra.
+  // Samma regler som reglagen i webben ritar, så att servern aldrig avvisar något reglaget tillät. Gäller säljaren; adminpanelen går förbi (makePriceLadder direkt).
+  const utanfor = kontrolleraPrisplan(ladder.startPrice, ladder.floorPrice, job.result?.price);
+  if (utanfor) return { error: utanfor, status: 400 };
+
   /**
    * Vad motorn föreslog, och vad säljaren la sig på.
    *
@@ -1008,8 +1025,15 @@ async function handlePublishTradera(jobId: string, req: IncomingMessage, res: Se
   console.info(`[tradera] job ${jobId} väntar på godkännande — ${readiness.plan.loopaId} "${readiness.plan.title}"`);
   // Annonsgranskaren läser annonsen medan den står i kön, så att rekommendationen finns när admin
   // öppnar den. Bara en rekommendation — se granskning/agent.ts. Får aldrig fälla säljarens svar.
+  // Efter granskningen: är automatiskt godkännande påslaget (LOOPA_AUTOGODKANN=1, av som standard) och
+  // inget talar emot annonsen går den ut utan att vänta på en admin. Annars ligger den kvar i kön.
   void import("./granskning/agent.js")
     .then(({ granskaAnnons }) => granskaAnnons(readiness.plan.loopaId, "auto"))
+    .then(async (granskning) => {
+      const { autoGodkannOmSakert } = await import("./autoGodkannande.js");
+      // Färsk läsning: granskningen tar minuter och jobbet kan ha ändrats under tiden.
+      await autoGodkannOmSakert((await getJob(jobId)) ?? job, granskning);
+    })
     .catch((err) => console.warn(`[granskning] kunde inte starta för ${jobId}:`, err instanceof Error ? err.message : err));
   void notifyAdminsOfPending(readiness.plan.loopaId, readiness.plan.title, readiness.plan.price);
   sendJson(res, 202, await traderaState(job));
@@ -2291,6 +2315,15 @@ const server = http.createServer(async (req, res) => {
   const segments = url.pathname.split("/").filter(Boolean);
 
   /**
+   * Prisprovet: ett eget gränssnitt för AI-prissättningen (serpapi/pristest.ts). Av som förval, bara från den egna datorn och bara med LOOPA_PRISPROV=1 — modulen
+   * svarar 404 annars. Före allt annat med flit: sidan har ingen inloggning, så den ska inte kunna blandas ihop med någon av grindarna nedanför.
+   */
+  if (url.pathname === "/pristest" || url.pathname === "/pristest/" || url.pathname === "/api/pristest" || url.pathname === "/api/pristest/status") {
+    const { handlePristest } = await import("./serpapi/pristest.js");
+    if (await handlePristest(url, req, res, sendJson, readJsonBody)) return;
+  }
+
+  /**
    * Butiken har EN adress, och det är den i LOOPA_PUBLIC_URL.
    *
    * Butikssidorna nås numera under marknadsdomänen, via en router hos Cloudflare som skickar
@@ -2561,13 +2594,9 @@ const server = http.createServer(async (req, res) => {
         const iFlodet =
           (segments[1] === "jobs" && (segments[3] !== "tradera" || req.method === "GET")) ||
           (segments[1] === "price" && segments.length === 2) ||
-          // Gäster har samma SerpApi-flöde som inloggade; LOOPA_SERPAPI_GAST=0 stänger (se serpApiForGuests).
+          // SerpApi-flödet är öppet för gäster (serpApiForGuests svarar alltid ja): alla ska ha samma, riktiga flöde. Kostnaden hålls nere av dygnstaket (SERPAPI_DAILY_CAP).
           (segments[1] === "serpapi" && (await import("./serpapi/session.js")).serpApiForGuests());
         if (!iFlodet) {
-          // Utan raden syns det ingenstans varför en uppladdning gick den gamla vägen.
-          if (segments[1] === "serpapi" && segments[2] === "status") {
-            console.info("[serpapi] flödet är av för en gäst (inte inloggad): uppladdningen går den gamla vägen. LOOPA_SERPAPI_GAST=0 är satt.");
-          }
           return sendJson(res, 401, { error: "Inloggning krävs." });
         }
       }
@@ -3382,7 +3411,7 @@ const server = http.createServer(async (req, res) => {
         const links = Array.isArray(body.links) ? body.links.filter((l): l is string => typeof l === "string") : [];
         if (answer.trim().length < 40) return sendJson(res, 400, { error: "answer krävs" });
         // Möbeltypen och källsidorna per förslag, när frågan ställdes före jobbet. Bara kända typer; källsidorna gäller bara om de också står bland länkarna (applyExternalIdentification).
-        const furnitureType = typeof body.furnitureType === "string" && ["fåtölj", "soffa", "stol", "bord", "säng"].includes(body.furnitureType) ? body.furnitureType : undefined;
+        const furnitureType = renaTyp(body.furnitureType) ?? undefined;
         const forslagLankar = (Array.isArray(body.forslagLankar) ? (body.forslagLankar as Array<{ rubrik?: unknown; lankar?: unknown }>) : [])
           .slice(0, 8)
           .filter((f) => typeof f?.rubrik === "string" && Array.isArray(f.lankar))

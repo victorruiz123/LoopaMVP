@@ -27,10 +27,17 @@ const { PROMPT } = await import("../server/src/serpapi/prompts.js");
 const { pickModelPage } = await import("../server/src/externalIdentify.js");
 const sharp = createRequire(new URL("../server/src/kandidatbild.ts", import.meta.url))("sharp") as typeof import("../server/node_modules/sharp");
 
-const JPEG = await sharp({ create: { width: 400, height: 400, channels: 3, background: { r: 190, g: 175, b: 155 } } }).jpeg().toBuffer();
+// Produktbild mot vit bakgrund (en beige "möbel" på vitt, 4:3 — en stol är inte bredare, se kandidatbild.lokalVitProduktbild): bara sådana bilder får bli kortets bild (server/src/vitBakgrund.ts).
+const JPEG = await sharp({ create: { width: 400, height: 400, channels: 3, background: { r: 255, g: 255, b: 255 } } })
+  .composite([{ input: await sharp({ create: { width: 200, height: 150, channels: 3, background: { r: 190, g: 175, b: 155 } } }).png().toBuffer(), left: 100, top: 125 }])
+  .jpeg()
+  .toBuffer();
 const lokal = (url: string) => `/api/kandidatbild/${createHash("sha1").update(url).digest("hex")}.jpg`;
 /** Breda möbler (soffa, bord, säng) går originalvägen, som sparar under ett eget namn. */
 const lokalBred = (url: string) => lokal(`original:${url}`);
+/** Bilder ur butikssidor (steg A) går vit-produktbildsvägen: originalet kontrolleras mot vit bakgrund och trimmas till kortets 4:3 (kandidatbild.lokalVitProduktbild). `Bred`: soffa, bord, säng. */
+const lokalVit = (url: string) => lokal(`vit:${url}`);
+const lokalVitSmal = (url: string) => lokal(`vits:${url}`);
 async function medFetch(fn: () => Promise<void>): Promise<void> {
   const real = globalThis.fetch;
   globalThis.fetch = (async () => new Response(JPEG, { status: 200, headers: { "content-type": "image/jpeg" } })) as unknown as typeof fetch;
@@ -115,6 +122,18 @@ test("lankarForModell: produktsidor för modellen först (egen länk, märkets s
   assert.equal(L.lankarForModell(fatolj("Hjort Knudsen", "Genova"), Array.from({ length: 5 }, (_, i) => `https://www.tradera.com/item/${i}/genova`)).marknad.length, 2);
 });
 
+test("lankarForModell: en sida vars adress bär kortets mått går före märkets nummersidor — taket på tre sidor klipper aldrig bort kortets egen sida (Bolia Zyl Ø50, 2026-12-18)", () => {
+  const nummer = ["02-023-40_00405", "02-023-40_00246", "02-023-35_00119", "02-023-40_00350"].map((n) => `https://www.bolia.com/sv-se/produkter/${n}/`);
+  const egen = "https://tibergsmobler.se/produkter/zyl-puff-o50";
+  const kort = (model: string) => ({ brand: "Bolia", model, productType: "puff", undertyp: null, sourceUrl: null, citerade: [...nummer, egen], utforande: null }) as never;
+  const o50 = L.lankarForModell(kort("Zyl Ø50 cm"), []).produkt;
+  assert.equal(o50[0], egen, "Ø50:s egen sida först, före märkets nummersidor");
+  assert.equal(o50.length, 3, "taket är oförändrat");
+  // ett kort med ett annat mått får ingen företräde åt Ø50-sidan, och ett kort utan mått ändras inte
+  assert.equal(L.lankarForModell(kort("Zyl Ø70 cm"), []).produkt[0], nummer[0]);
+  assert.equal(L.lankarForModell(kort("Zyl"), []).produkt[0], nummer[0]);
+});
+
 test("steg L: produktsidan ger bilden efter ett jämförande val, och källan är sidan den vinnande bilden kom från", async () => {
   const hamtade: string[] = [];
   R.settSidhamtare(async (url) => {
@@ -130,9 +149,9 @@ test("steg L: produktsidan ger bilden efter ett jämförande val, och källan ä
   await medFetch(async () => {
     const t = await L.losFranLankar(soffa("Mio", "Skaftö"), MIO, "job-l1");
     assert.equal(t?.steg, "A");
-    assert.equal(t?.url, lokalBred("https://cdn.test/s2.jpg"), "valet pekade på bild nummer 2 av två");
+    assert.equal(t?.url, lokalVit("https://cdn.test/s2.jpg"), "valet pekade på bild nummer 2 av två");
     assert.equal(t?.source, MIO[0]);
-    assert.deepEqual(valdaAv, { ctx: { brand: "Mio", model: "Skaftö", ord: "soffa", fam: "soffa", undertyp: null, jobId: "job-l1" }, antal: 2 });
+    assert.deepEqual(valdaAv, { ctx: { brand: "Mio", model: "Skaftö", ord: "soffa", fam: "soffa", undertyp: null }, antal: 2 });
     assert.deepEqual(hamtade, [MIO[0]], "bara modellens egen produktsida hämtas — inte kategorisidan, pdf:en eller de andra modellernas");
   });
 });
@@ -149,7 +168,7 @@ test("steg L: blockerar eller saknar den första produktlänken bilder används 
     const t = await L.losFranLankar(fatolj("Hjort Knudsen", "Genova", lankar[0]), lankar, "job-l2");
     assert.equal(t?.steg, "A");
     assert.equal(t?.source, lankar[2]);
-    assert.equal(t?.url, lokal("https://cdn.test/g.jpg"));
+    assert.equal(t?.url, lokalVitSmal("https://cdn.test/g.jpg"));
   });
 });
 
@@ -189,7 +208,7 @@ test("steg M tas först när produktsidan inte gav en bild som dög, och produkt
   await medFetch(async () => {
     const forst = await L.losFranLankar(soffa("Mio", "Rio"), lankar, "job-l4a");
     assert.equal(forst?.steg, "A");
-    assert.equal(forst?.url, lokalBred("https://cdn.test/katalog.jpg"));
+    assert.equal(forst?.url, lokalVit("https://cdn.test/katalog.jpg"));
     assert.ok(!hamtade.some((u) => u.includes("tradera")), "annonsen hämtas inte ens när produktsidan räckte");
     // Valet avvisar produktsidans bilder men tar annonsens.
     L.glomLankcache();
@@ -247,14 +266,14 @@ test("förvärmningen hoppar över namn utan länk och kastar aldrig", () => {
 
 test("losLankbilder: ett tak för hela steget — den som inte hinner är inte klar och går vidare, och de andra påverkas inte", async () => {
   R.settSidhamtare(async (url) => {
-    if (url.includes("langsam")) await new Promise((r) => setTimeout(r, 400));
+    if (url.includes("langsam")) await new Promise((r) => setTimeout(r, 1500));
     return sida("Impulse Fåtölj | Sits", `https://cdn.test/${url.includes("langsam") ? "l" : "s"}.jpg`)(url);
   });
   R.settBildvaljare(async () => 0);
   await medFetch(async () => {
-    const ut = await L.losLankbilder("job-l8", [fatolj("Sits", "Impulse", "https://snabb.se/produkter/impulse-fatolj"), fatolj("Sits", "Impulse", "https://langsam.se/produkter/impulse-fatolj")], ["https://snabb.se/produkter/impulse-fatolj"], 150);
-    assert.equal(ut.get("Impulse")?.url, lokal("https://cdn.test/s.jpg"));
-    const bara = await L.losLankbilder("job-l8b", [fatolj("Sits", "Impulse", "https://langsam.se/produkter/impulse-fatolj")], ["https://langsam.se/produkter/impulse-fatolj"], 100);
+    const ut = await L.losLankbilder("job-l8", [fatolj("Sits", "Impulse", "https://snabb.se/produkter/impulse-fatolj"), fatolj("Sits", "Impulse", "https://langsam.se/produkter/impulse-fatolj")], ["https://snabb.se/produkter/impulse-fatolj"], 700);
+    assert.equal(ut.get("Impulse")?.url, lokalVitSmal("https://cdn.test/s.jpg"));
+    const bara = await L.losLankbilder("job-l8b", [fatolj("Sits", "Impulse", "https://langsam.se/produkter/impulse-fatolj")], ["https://langsam.se/produkter/impulse-fatolj"], 300);
     assert.equal(bara.size, 0, "den långsamma hann inte inom taket");
   });
 });
@@ -299,7 +318,11 @@ test("rensaLankar: bakåtstrecket sist i AI-lägets trasiga adresser (…?id=M17
 });
 
 test("breda möbler: en soffbild på 1200×647 (Mio) godkänns som original, men en lika bred bild för en fåtölj fälls fortfarande av bannerspärren", async () => {
-  const bred = await sharp({ create: { width: 1200, height: 647, channels: 3, background: { r: 120, g: 120, b: 125 } } }).jpeg().toBuffer();
+  // Vit bakgrund med en grå soffa (vitBakgrund.ts kräver vitt), men samma mått som förut: 1200×647.
+  const bred = await sharp({ create: { width: 1200, height: 647, channels: 3, background: { r: 255, g: 255, b: 255 } } })
+    .composite([{ input: await sharp({ create: { width: 800, height: 300, channels: 3, background: { r: 120, g: 120, b: 125 } } }).png().toBuffer(), left: 200, top: 170 }])
+    .jpeg()
+    .toBuffer();
   const real = globalThis.fetch;
   globalThis.fetch = (async () => new Response(bred, { status: 200, headers: { "content-type": "image/jpeg" } })) as unknown as typeof fetch;
   try {

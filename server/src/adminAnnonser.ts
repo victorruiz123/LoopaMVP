@@ -913,6 +913,15 @@ async function godkann(id: string, job: ConditionJob, adminId: string | null): P
 }
 
 /**
+ * Godkännandet utan människa — samma väg som adminens tryck, med "auto" som stämpel i stället för ett
+ * användar-id, så att man i efterhand ser vilka annonser som gick ut utan att någon öppnat dem.
+ * Anropas bara av autoGodkannande.ts, som har prövat flaggan och kriterierna.
+ */
+export async function godkannAutomatiskt(job: ConditionJob): Promise<void> {
+  await godkann(loopaIdFor(job.id), job, "auto");
+}
+
+/**
  * Varför ingen kanal kan ta emot annonsen, sagt så att det går att laga.
  *
  * Raderna per kanal bor i autoPublish.ts (`beskrivKanaler`): beställningens grind skriver samma

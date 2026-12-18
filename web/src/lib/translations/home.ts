@@ -23,7 +23,7 @@ export const HOME: Record<string, Translation> = {
   "Du möter aldrig köparen": { en: "You never meet the buyer", fr: "Vous ne rencontrez jamais l'acheteur" },
   "Säljs den inte kostar det inget": { en: "If it doesn't sell, it costs nothing", fr: "S'il ne se vend pas, ça ne coûte rien" },
   "{procent} %, högst {tak}": { en: "{procent} %, at most {tak}", fr: "{procent} %, {tak} maximum" },
-  "Aktiva i hela Sverige": { en: "Active across Sweden", fr: "Actifs dans toute la Suède" },
+  "Hemleverans i Stockholms län": { en: "Home delivery in Stockholm County", fr: "Livraison à domicile dans le comté de Stockholm" },
   "Så säljer du": { en: "How you sell", fr: "Comment vendre" },
   "Några bilder i vår guide, minst fem. Med kameran eller från rullen.": {
     en: "A few photos in our guide, at least five. With the camera or from your camera roll.",

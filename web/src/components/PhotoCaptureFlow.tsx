@@ -30,7 +30,7 @@ import {
 } from "../lib/photoGuide";
 
 /**
- * Bildguiden: en omslagsbild, sedan några håll, och minst fem bilder innan man får gå vidare.
+ * Bildguiden: en omslagsbild och fyra håll — fem bilder — och sedan granskningen, där man kan lägga till fler.
  *
  * TRE LÄGEN, och bara ett av dem har kameran på:
  *   intro   — hur man tar bra bilder. Visas före kameran: behörighetsfrågan ska komma när säljaren själv
@@ -246,12 +246,18 @@ export default function PhotoCaptureFlow({
     }
   }
 
-  /** Läser filer från filväljaren. `forStep` null = extra bilder (flera åt gången), annars EN bild till steget. */
+  /**
+   * Läser filer från filväljaren. `forStep` null = extra bilder (flera åt gången). Annars läggs första
+   * bilden i steget och — om fler valts — nästa i nästa öppna steg, och resten som extrabilder: den som
+   * redan har bilderna väljer dem i ett svep i stället för att öppna filväljaren fem gånger.
+   */
   async function readFiles(files: File[], forStep: GuideStep | null) {
     if (files.length === 0) return;
     setReadingFiles(true);
     setNote(null);
     let added = 0;
+    let target = forStep;
+    let lastStep = forStep;
     try {
       for (const file of files) {
         if (!file.type.startsWith("image/")) {
@@ -267,16 +273,20 @@ export default function PhotoCaptureFlow({
           setNote(t("Den bilden gick inte att läsa. Prova en JPEG- eller PNG-fil."));
           continue;
         }
-        if (!accept(url, "upload", forStep)) break;
+        if (!accept(url, "upload", target)) break;
         added++;
-        emit(forStep ? "vinkel_fran_fil" : "extra_bild_fran_fil", forStep?.id ?? "extra");
+        emit(target ? "vinkel_fran_fil" : "extra_bild_fran_fil", target?.id ?? "extra");
+        if (target) {
+          lastStep = target;
+          target = nextOpenStep(shotsRef.current, target.id);
+        }
       }
     } finally {
       setReadingFiles(false);
     }
     if (added > 0) {
       feedback((forStep ?? EXTRA_STEP).label, photoCount(shotsRef.current));
-      if (forStep) afterShot(forStep);
+      if (forStep && lastStep) afterShot(lastStep);
       else if (phase === "step") later(goReview, 350);
     }
   }
@@ -367,7 +377,7 @@ export default function PhotoCaptureFlow({
               </li>
             ))}
           </ol>
-          <p className="muted small">{t("Minst {antal} bilder. De två sista är valfria.", { antal: MIN_PHOTOS })}</p>
+          <p className="muted small">{t("{antal} bilder räcker. Du kan lägga till fler efteråt.", { antal: MIN_PHOTOS })}</p>
         </div>
 
         <div className="pg-actions">
@@ -630,11 +640,13 @@ export default function PhotoCaptureFlow({
         ref={stepFileRef}
         type="file"
         accept="image/*"
+        multiple={!returnToReview || extraMode}
         style={{ display: "none" }}
         onChange={(e) => {
           const files = Array.from(e.target.files ?? []);
           e.target.value = "";
-          void readFiles(files.slice(0, 1), extraMode ? null : step);
+          // Ett omtag från granskningen byter EN bild; annars fyller flera valda bilder stegen i ordning.
+          void readFiles(returnToReview && !extraMode ? files.slice(0, 1) : files, extraMode ? null : step);
         }}
       />
       <div className="visually-hidden" aria-live="polite">{announce}</div>

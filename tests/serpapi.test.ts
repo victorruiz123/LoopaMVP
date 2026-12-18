@@ -278,8 +278,15 @@ const aiBody = (md: string, token: string | null, refs: Array<{ title: string; l
   ...(token ? { subsequent_request_token: token } : {}),
 });
 
+/** Ersätter låtsas-Googles bildsvar i ett test (till exempel ett som aldrig kommer). */
+let onGoogleImages: ((params: Record<string, string>) => Promise<Response>) | null = null;
+
 beforeEach(() => {
   session.resetForTests();
+  aimode.resetBildmotorForTests();
+  onGoogleImages = null;
+  delete process.env.SERPAPI_BILD_MOTOR;
+  delete process.env.SERPAPI_BILD_GOOGLE_MS;
   calls = [];
   aiN = 0;
   process.env.SERPAPI_DAILY_CAP = "100";
@@ -293,6 +300,10 @@ beforeEach(() => {
       const r = onAi(params, aiN);
       return new Response(JSON.stringify(r), { status: 200 });
     }
+    if (params.engine === "bing_images") {
+      return new Response(JSON.stringify({ search_metadata: { id: "bing", status: "Success" }, images_results: [{ thumbnail: "https://th.bing.com/th/id/OIP.abc?w=190&h=238&c=7&r=0&o=7", title: `${params.q} | Butiken`, size: "1920×2400", source: "https://butik.example/p/x", domain: "butik.example", original: "https://cdn.example/x.webp", link: "https://www.bing.com/images/search?view=detailV2" }] }), { status: 200 });
+    }
+    if (params.engine === "google_images" && onGoogleImages) return onGoogleImages(params);
     if (params.engine === "google_images") {
       return new Response(JSON.stringify({ search_metadata: { id: "bild", status: "Success" }, images_results: [{ thumbnail: `https://encrypted-tbn0.gstatic.com/${encodeURIComponent(params.q)}`, title: `${params.q} | Butiken`, original_width: 900, original_height: 900 }] }), { status: 200 });
     }
@@ -302,6 +313,7 @@ beforeEach(() => {
 
 const dataUrl = `data:image/jpeg;base64,${Buffer.from("fake-jpeg-bytes").toString("base64")}`;
 const images = () => calls.filter((c) => c.params.engine === "google_images");
+const bingar = () => calls.filter((c) => c.params.engine === "bing_images");
 const ai = () => calls.filter((c) => c.params.engine === "google_ai_mode");
 
 test("identify + askSpecs: exakt skalets frågor, bilden bara i första frågan, uppföljningen fortsätter med token, bildsökningarna är skalets", async () => {
@@ -394,7 +406,10 @@ test("tre storlekar av samma modell är fyra förslag, ingen uppföljning, och E
   const s = session.getSession(sid, "anv-1")!;
   await aimode.identify(s, "Bolia", null);
   assert.equal(ai().length, 1, "namnläsningen ser bara första ordet, men det kostar ingen fråga längre");
-  assert.equal(images().length, 0, "ingen förhämtning på 'Zyl' och 'Grace': ord som bara är början på ett namn ('Zyl Puff', 'Grace Puff') ger en betald sökning som aldrig används");
+  await new Promise((r) => setTimeout(r, 50));
+  const fore = images().map((c) => String(c.params.q));
+  assert.equal(fore.length, 2, `bildsökningen startar direkt när AI-svaret finns, för varje förslag, med HELA namnet (inte 'Zyl' och 'Grace'): ${fore.join(" | ")}`);
+  assert.ok(fore.some((t) => /Zyl Puff/.test(t)) && fore.some((t) => /Grace Puff/.test(t)), fore.join(" | "));
   const grupper = await aimode.findImages(s, "Bolia", [
     { model: "Zyl Puff Ø70 cm", productType: null },
     { model: "Zyl Puff Ø50 cm", productType: null },
@@ -403,7 +418,7 @@ test("tre storlekar av samma modell är fyra förslag, ingen uppföljning, och E
   ]);
   assert.deepEqual(grupper.map((g) => g.model), ["Zyl Puff Ø70 cm", "Zyl Puff Ø50 cm", "Zyl Puff Ø90 cm", "Grace Puff"], "varje korts grupp bär kortets namn");
   const q = images().map((c) => String(c.params.q));
-  assert.equal(q.length, 2, `två sökningar: en för alla tre storlekarna och en för Grace Puff: ${q.join(" | ")}`);
+  assert.equal(q.length, 2, `inga fler sökningar efter korten: förhandssökningarna delas (en för alla tre storlekarna, en för Grace Puff): ${q.join(" | ")}`);
   assert.equal(q.filter((t) => /Zyl Puff/.test(t)).length, 1, `en sökning för alla tre storlekarna: ${q.join(" | ")}`);
   assert.ok(q.every((t) => !/Ø|cm/.test(t)), "sökfrågan har modellen, inte storleken");
   assert.ok(q.some((t) => /Grace Puff/.test(t)));
@@ -662,4 +677,31 @@ test("lankarUrSida: bara ankare vars text står i svaret, och Googles omdirigeri
 test("proposalNames: raden \"Varför den matchar:\" är ingen femte modell (fältfallet 2026-12-11)", () => {
   const svar = ["1. Portofino 3-sitssoffa", "Varför den matchar: samma proportioner.", "Länk: Portofino hos SoffaDirekt", "2. Djursholm 3-sitssoffa", "Varför den matchar: slanka armstöd.", "Länk: Djursholm hos SoffaDirekt"].join("\n");
   assert.deepEqual(prompts.proposalNames(svar, "SoffaDirekt"), ["Portofino", "Djursholm"]);
+});
+
+// --- Bildsökningen är bara Google (2026-12-18): Bing är borttaget ---------------------------------------------------------------------------------------------------------------
+
+test("utvidgaNamn: hela rubriken, utan möbeltyper, mått och etiketter", () => {
+  const svar = "1. Sweef Valen Pre-made Xl – 70 %\n2. Zyl Puff Ø70 cm\n3. Sits Impulse Fåtölj\n4. Brandon Aktuell\n5. Grace Puff\nStatus: Utgången";
+  assert.equal(aimode.utvidgaNamn(svar, "Valen"), "Valen Pre-made Xl");
+  assert.equal(aimode.utvidgaNamn(svar, "Zyl"), "Zyl Puff", "Ø70 är ett mått");
+  assert.equal(aimode.utvidgaNamn(svar, "Impulse"), "Impulse", "Fåtölj är en möbeltyp");
+  assert.equal(aimode.utvidgaNamn(svar, "Brandon"), "Brandon", "Aktuell är en etikett");
+  assert.equal(aimode.utvidgaNamn(svar, "Grace"), "Grace Puff", "nästa rads Status hör inte till namnet");
+  assert.equal(aimode.utvidgaNamn(svar, "Okänd"), "Okänd");
+});
+
+test("bildsökning: bara Google, aldrig Bing — varken när Google svarar eller när den inte gör det", async () => {
+  const { sid } = await aimode.prepare("anv-1", [dataUrl]);
+  const s = session.getSession(sid, "anv-1")!;
+  const g = await aimode.findImages(s, "Sweef", [{ model: "Valen", productType: "soffa" }]);
+  assert.equal(g[0].rows.length, 1);
+  assert.equal(images().length, 1);
+  assert.equal(bingar().length, 0, "ingen reserv");
+  // Google ger inga rader: kortet blir tomt, och Bing frågas inte.
+  onGoogleImages = () => Promise.resolve(new Response(JSON.stringify({ search_metadata: { id: "tom", status: "Success" }, images_results: [] }), { status: 200 }));
+  const g2 = await aimode.findImages(s, "Sweef", [{ model: "Mammuten", productType: "soffa" }]);
+  assert.equal(g2[0].rows.length, 0);
+  assert.equal(bingar().length, 0, "Bing är borttaget");
+  assert.ok(!Object.prototype.hasOwnProperty.call(render, "bingBildRader"), "Bings radläsare finns inte kvar");
 });

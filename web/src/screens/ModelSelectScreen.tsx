@@ -45,6 +45,8 @@ export default function ModelSelectScreen({
   usePageTitle("Välj modell");
   const [manualOpen, setManualOpen] = useState(false);
 
+  // Mest trolig först: AI-lägets egen säkerhet i procent, lika säkra står kvar i AI-lägets ordning.
+  const ordnade = candidates.map((c, i) => ({ c, i, s: sakerhet(c) })).sort((a, b) => b.s.pct - a.s.pct || a.i - b.i);
   const models = brand ? t("{märke}-modeller", { märke: brand }) : t("modeller");
   const lede =
     candidates.length > 0
@@ -81,17 +83,8 @@ export default function ModelSelectScreen({
 
       {candidates.length > 0 && (
         <div className="candidate-list">
-          {candidates.map((c, i) => (
-            <button key={`${c.model}-${i}`} className="candidate" onClick={() => onSelect(c)}>
-              {/* Bild och namn, inget annat. Bilden ÄR jämförelsen — en säljare känner igen sin
-                  möbel på en sekund och behöver inte läsa sig till skillnaden. */}
-              {/* key: en ny adress är en ny bildruta med nytt läge. Se CandidatePhoto. */}
-              <CandidatePhoto key={c.imageUrl ?? "ingen"} url={c.imageUrl} searching={searchingImages} discontinued={c.discontinued === true} />
-              <span className="candidate-name">{c.model}</span>
-              <span className="candidate-chevron">
-                <ChevronRight size={18} />
-              </span>
-            </button>
+          {ordnade.map(({ c, i, s }, plats) => (
+            <CandidateCard key={`${c.model}-${i}`} c={c} sakerhet={s} troligast={plats === 0 && ordnade.length > 1} searching={searchingImages} onSelect={onSelect} />
           ))}
         </div>
       )}
@@ -141,6 +134,80 @@ export default function ModelSelectScreen({
   );
 }
 
+/** Värdnamn att visa ("sweef.se"), eller null när adressen inte är en vanlig webbadress. */
+function varddomän(url: string): string | null {
+  try {
+    const u = new URL(url);
+    return /^https?:$/.test(u.protocol) ? u.hostname.replace(/^www\./, "") : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Annonssajter är en enskild säljares bild, inte modellens: de får aldrig vara länken på ett modellkort. */
+const ANNONSSAJT = /(^|\.)(tradera|blocket|facebook|marketplace|ebay|vinted|olx|sellpy|auctionet|bukowskis|gumtree|craigslist|pinterest)\./i;
+
+/**
+ * Länken under kortet: sidan servern pekade ut för just det här kortet (sourceUrl, server/src/kortlank.ts: adressen bär modellens eget namn, annars ingen länk). Visas alltid när den finns, också när en bild
+ * hittades. Ingen reservlänk: en sökning eller en annan modells sida är värre än ingen länk.
+ */
+function bildlank(c: ModelCandidate): { href: string; sajt: string } | null {
+  const sajt = c.sourceUrl ? varddomän(c.sourceUrl) : null;
+  return c.sourceUrl && sajt && !ANNONSSAJT.test(`${sajt}.`) ? { href: c.sourceUrl, sajt } : null;
+}
+
+/** AI-lägets säkerhet för kortet: dess egen procent när den angavs, annars en uppskattning ur nivån (strong/likely/possible), märkt som uppskattad. */
+const NIVA_PCT = { strong: 85, likely: 60, possible: 30 } as const;
+export function sakerhet(c: ModelCandidate): { pct: number; uppskattad: boolean } {
+  if (typeof c.confidencePct === "number" && c.confidencePct >= 0 && c.confidencePct <= 100) return { pct: Math.round(c.confidencePct), uppskattad: false };
+  return { pct: NIVA_PCT[c.confidence] ?? 30, uppskattad: true };
+}
+
+/**
+ * Ett modellkort: själva valet (knappen) och länken under den. Länken ligger UTANFÖR knappen: en länk inuti en knapp går inte att klicka i alla webbläsare och skulle dessutom välja modellen.
+ */
+function CandidateCard({
+  c,
+  sakerhet: s,
+  troligast,
+  searching,
+  onSelect,
+}: {
+  c: ModelCandidate;
+  sakerhet: { pct: number; uppskattad: boolean };
+  troligast: boolean;
+  searching: boolean;
+  onSelect: (c: ModelCandidate) => void;
+}) {
+  const t = useT();
+  const lank = bildlank(c);
+  return (
+    <div className="candidate-item">
+      <button className={`candidate${troligast ? " candidate-troligast" : ""}`} onClick={() => onSelect(c)}>
+        {troligast && <span className="candidate-troligast-etikett">{t("Troligast")}</span>}
+        {/* Bild och namn. Bilden ÄR jämförelsen — en säljare känner igen sin möbel på en sekund och behöver inte läsa sig till skillnaden. */}
+        {/* key: en ny adress är en ny bildruta med nytt läge. Se CandidatePhoto. */}
+        <CandidatePhoto key={c.imageUrl ?? "ingen"} url={c.imageUrl} searching={searching} discontinued={c.discontinued === true} />
+        <span className="candidate-name">{c.model}</span>
+        <span className="candidate-sakerhet" title={s.uppskattad ? t("Uppskattning: AI-läget angav ingen procent") : undefined}>
+          <span className="candidate-sakerhet-stapel" aria-hidden="true">
+            <span style={{ width: `${s.pct}%` }} />
+          </span>
+          <span className="candidate-sakerhet-text">{s.uppskattad ? t("AI:s säkerhet: ca {pct} %", { pct: s.pct }) : t("AI:s säkerhet: {pct} %", { pct: s.pct })}</span>
+        </span>
+        <span className="candidate-chevron">
+          <ChevronRight size={18} />
+        </span>
+      </button>
+      {lank && (
+        <a className="candidate-lank" href={lank.href} target="_blank" rel="noopener noreferrer">
+          {t("Se modellen hos {sajt}", { sajt: lank.sajt })} <span aria-hidden="true">↗</span>
+        </a>
+      )}
+    </div>
+  );
+}
+
 /** Så länge en bildruta får hänga innan vi behandlar den som en tom ruta. */
 const PHOTO_TIMEOUT_MS = 12_000;
 
@@ -160,7 +227,6 @@ const PHOTO_TIMEOUT_MS = 12_000;
 function CandidatePhoto({ url, searching, discontinued = false }: { url?: string | null; searching: boolean; discontinued?: boolean }) {
   const t = useT();
   const [state, setState] = useState<"laddar" | "klar" | "död">("laddar");
-
   // Läget nollställs INTE här (komponenten får i stället en ny `key` per adress). En förladdad bild hinner anropa onLoad före effekten; en nollställning satte då tillbaka "laddar", ingen ny
   // onLoad kom, och tidsgränsen tog bort bilden efter 12 s.
   useEffect(() => {

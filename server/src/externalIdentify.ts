@@ -37,24 +37,26 @@ const STRUCTURE_SCHEMA = {
           model: { type: "string" },
           why: { type: ["string", "null"], description: "Svarets motivering för just det här förslaget (VARFÖR), kort." },
           confidence: { type: "string", enum: ["high", "medium", "low"], description: "Svarets SÄKERHET för förslaget: hög→high, medel→medium, låg eller saknas→low." },
+          confidencePct: { type: ["integer", "null"], description: "Procenttalet (0–100) som svaret själv anger som säkerhet för just det här förslaget. Anger svaret ingen procent: null. Hitta aldrig på ett tal." },
           sourceUrl: { type: ["string", "null"], description: "Svarets SIDA för förslaget, bara om adressen står i listan 'Länkar på sidan'; annars null." },
         },
-        required: ["model", "why", "confidence", "sourceUrl"],
+        required: ["model", "why", "confidence", "confidencePct", "sourceUrl"],
       },
     },
     confidenceReason: { type: ["string", "null"], description: "Varför AI-läget var säkert eller osäkert, med dess egna ord (kort)." },
+    confidencePct: { type: ["integer", "null"], description: "Procenttalet (0–100) som svaret själv anger som säkerhet för FÖRSLAG 1 (identity.model). Anger svaret ingen procent: null. Hitta aldrig på ett tal." },
   },
-  required: [...SPEC_SCHEMA.required, "alternatives", "confidenceReason"],
+  required: [...SPEC_SCHEMA.required, "alternatives", "confidenceReason", "confidencePct"],
 };
 
 // SYSTEM i delar, så att identifieringen utan måttavsnitt (se oversattning nedan) kan få samma regler för förslagen utan reglerna för fält den inte har. Hela SYSTEM är ordagrant som förut.
 const SYS_INTRO = `Du för över ett svar från en AI-sökning om en möbel till ett schema. Skriv ENDAST det svaret säger: inget du själv vet, ingen gissning, ingen uppskattning.`;
-const SYS_FORSLAG = `- Svaret rangordnar upp till fyra förslag (numrerade 1–4, eller märkta FÖRSLAG 1–4), det mest sannolika först. identity.model är förslag 1 utan märket och utan produkttyp ("Impulse", inte "Sits Impulse Armchair"); samma sak för alternatives[].model. Modellfältet är modellens NAMN och, när rubriken anger en, dess STORLEK: det rubriken börjar med, utan märke, produkttyp och tyg- eller färgord, men MED det som skiljer storlekar av samma modell åt. Storleken står sist och skrivs så: antal sitsar som "3-sits", diameter som "Ø70 cm", andra mått som "140x200 cm", och ett storleksord (Bred, Smal, Stor, Liten, Large) i parentes, "Impulse (Bred)". Exempel: "2. Stockholm 3-sits soffa Velvet Edition" → "Stockholm 3-sits"; "3. Stockholm Premium 3-sitssoffa" → "Stockholm Premium 3-sits"; "1. Zyl Puff Ø70 cm" → "Zyl Puff Ø70 cm"; "2. Zyl Puff Ø50 cm" → "Zyl Puff Ø50 cm"; "4. Sits Impulse Bred fåtölj" → "Impulse (Bred)". Anger rubriken ingen storlek skriver du ingen. Skriv aldrig en storlek rubriken inte har, och byt aldrig storlek. Ett namnord som skiljer två förslag åt ("Premium" i "Stockholm Premium" bredvid "Stockholm") hör till namnet. identity.category är möbeltypen svaret nämner, på svenska (t.ex. "fåtölj"); nämner svaret ingen typ lämnas den tom. Skriver svaret två modellnamn på samma förslag ("Stockholm / Stockholm Premium") skrivs båda i modellfältet, åtskilda av " / ", exakt som svaret skriver dem: välj aldrig bort det ena och slå aldrig ihop dem till ett nytt namn.`;
-const SYS_SAKERHET = `- Säkerhet: identity.confidence och alternatives[].confidence är svarets egen säkerhet för just det förslaget. Anges den i procent: 75 % eller mer → high, 40–74 % → medium, under 40 % → low. Anges den i ord: "mycket hög"/"hög" → high, "medel"/"måttlig"/"ganska säker" → medium, annars low. Anges ingen: low. confidenceReason är svarets motivering för förslag 1 (dess egna ord, kort).`;
+const SYS_FORSLAG = `- Svaret rangordnar upp till tre förslag (numrerade 1–3, eller märkta FÖRSLAG 1–3), det mest sannolika först. identity.model är förslag 1 utan märket och utan produkttyp ("Impulse", inte "Sits Impulse Armchair"); samma sak för alternatives[].model. Modellfältet är modellens NAMN och, när rubriken anger en, dess STORLEK: det rubriken börjar med, utan märke, produkttyp och tyg- eller färgord, men MED det som skiljer storlekar av samma modell åt. Storleken står sist och skrivs så: antal sitsar som "3-sits", diameter som "Ø70 cm", andra mått som "140x200 cm", och ett storleksord (Bred, Smal, Stor, Liten, Large) i parentes, "Impulse (Bred)". Exempel: "2. Stockholm 3-sits soffa Velvet Edition" → "Stockholm 3-sits"; "3. Stockholm Premium 3-sitssoffa" → "Stockholm Premium 3-sits"; "1. Zyl Puff Ø70 cm" → "Zyl Puff Ø70 cm"; "2. Zyl Puff Ø50 cm" → "Zyl Puff Ø50 cm"; "3. Sits Impulse Bred fåtölj" → "Impulse (Bred)". Anger rubriken ingen storlek skriver du ingen. Skriv aldrig en storlek rubriken inte har, och byt aldrig storlek. Ett namnord som skiljer två förslag åt ("Premium" i "Stockholm Premium" bredvid "Stockholm") hör till namnet. identity.category är möbeltypen svaret nämner, på svenska (t.ex. "fåtölj"); nämner svaret ingen typ lämnas den tom. Skriver svaret två modellnamn på samma förslag ("Stockholm / Stockholm Premium") skrivs båda i modellfältet, åtskilda av " / ", exakt som svaret skriver dem: välj aldrig bort det ena och slå aldrig ihop dem till ett nytt namn.`;
+const SYS_SAKERHET = `- Säkerhet: identity.confidence och alternatives[].confidence är svarets egen säkerhet för just det förslaget. Anges den i procent: 75 % eller mer → high, 40–74 % → medium, under 40 % → low. Anges den i ord: "mycket hög"/"hög" → high, "medel"/"måttlig"/"ganska säker" → medium, annars low. Anges ingen: low. confidenceReason är svarets motivering för förslag 1 (dess egna ord, kort). confidencePct (förslag 1: fältet på översta nivån; övriga: alternatives[].confidencePct) är procenttalet svaret anger för just det förslaget, som heltal 0–100 ("85 %" → 85); anger svaret ingen procent är det null. Räkna aldrig om ord till procent och hitta aldrig på ett tal.`;
 const SYS_MATT = `- Mått och material tas bara ur avsnittet "MÅTT OCH MATERIAL FÖR FÖRSLAG 1" — och bara om det avsnittet gäller samma modell som förslag 1. Nämner det en annan modell, eller saknas avsnittet, lämnas mått och material tomma. 'okänt' lämnas ut helt. Mått anges som tal i svarets enhet. Kanonisk type i snake_case (overall_width, overall_depth, overall_height, seat_height, seat_depth, arm_height, arm_width …).`;
 const SYS_KALLA = `- sourceUrl på ett mått eller material är en av länkarna som listas under "Länkar på sidan" OM svaret tydligt hänför uppgiften dit; annars null. Hitta aldrig på adresser.`;
 const SYS_OVRIGT = `- sourcesUsed = länkarna svaret stöder sig på. variants och otherFacts: tomma om svaret inte nämner dem. missing = det svaret säger att det inte vet.`;
-const SYS_ALTERNATIV = `- alternatives = de övriga förslagen i svarets ordning, med deras egen säkerhet, motivering och sida. Samma modell i en annan STORLEK ("Zyl Puff Ø70 cm" och "Zyl Puff Ø50 cm", "Djursholm 3-sits" och "Djursholm 4-sits", "Impulse (Bred)" och "Impulse (Smal)") är ett EGET förslag var: ta med varje storlek svaret listar, med storleken i modellfältet. Samma modell som en annan möbeltyp utan egen storleksbeteckning (svaret kan lista "NORDVIKEN barstol" som förslag 1 och "NORDVIKEN matstol" som förslag 4: det är en modell) är inte ett eget förslag: hoppa över den och ta nästa förslag med ett annat modellnamn i stället. Har varianten ett EGET modellnamn och en egen rubrik med egen länk i svaret ("Stockholm" och "Stockholm Premium" är två förslag, inte ett), är det två modeller: ta med båda. Förslag som svaret märker utgångna eller äldre modeller är förslag som alla andra: ta med dem. sourceUrl bara om adressen står under "Länkar på sidan"; en länktext utan adress ("Sits Impulse Collection") är ingen adress. Ändra aldrig ordningen och lägg inte till förslag som svaret inte har.`;
+const SYS_ALTERNATIV = `- alternatives = de övriga förslagen i svarets ordning, med deras egen säkerhet, motivering och sida. Samma modell i en annan STORLEK ("Zyl Puff Ø70 cm" och "Zyl Puff Ø50 cm", "Djursholm 3-sits" och "Djursholm 4-sits", "Impulse (Bred)" och "Impulse (Smal)") är ett EGET förslag var: ta med varje storlek svaret listar, med storleken i modellfältet. Samma modell som en annan möbeltyp utan egen storleksbeteckning (svaret kan lista "NORDVIKEN barstol" som förslag 1 och "NORDVIKEN matstol" som förslag 3: det är en modell) är inte ett eget förslag: hoppa över den och ta nästa förslag med ett annat modellnamn i stället. Har varianten ett EGET modellnamn och en egen rubrik med egen länk i svaret ("Stockholm" och "Stockholm Premium" är två förslag, inte ett), är det två modeller: ta med båda. Förslag som svaret märker utgångna eller äldre modeller är förslag som alla andra: ta med dem. sourceUrl bara om adressen står under "Länkar på sidan"; en länktext utan adress ("Sits Impulse Collection") är ingen adress. Ändra aldrig ordningen och lägg inte till förslag som svaret inte har.`;
 
 const SYSTEM = [SYS_INTRO, SYS_FORSLAG, SYS_SAKERHET, SYS_MATT, SYS_KALLA, SYS_OVRIGT, SYS_ALTERNATIV].join("\n");
 const SYSTEM_IDENTITET = [SYS_INTRO, SYS_FORSLAG, SYS_SAKERHET, SYS_ALTERNATIV].join("\n");
@@ -66,8 +68,9 @@ const IDENTITET_SCHEMA = {
     identity: SPEC_SCHEMA.properties.identity,
     alternatives: STRUCTURE_SCHEMA.properties.alternatives,
     confidenceReason: STRUCTURE_SCHEMA.properties.confidenceReason,
+    confidencePct: STRUCTURE_SCHEMA.properties.confidencePct,
   },
-  required: ["identity", "alternatives", "confidenceReason"],
+  required: ["identity", "alternatives", "confidenceReason", "confidencePct"],
 };
 
 /**
@@ -92,6 +95,8 @@ export interface ExternalAlternative {
   model: string;
   why: string | null;
   confidence: "high" | "medium" | "low";
+  /** Procenttalet svaret själv anger för förslaget (0–100). Saknas när svaret inte anger någon procent. */
+  confidencePct?: number;
   sourceUrl: string | null;
 }
 
@@ -100,6 +105,8 @@ export interface ExternalStructured {
   model: string;
   confidence: "high" | "medium" | "low";
   confidenceReason: string | null;
+  /** Procenttalet svaret anger för förslag 1, om något. */
+  confidencePct: number | null;
   alternatives: ExternalAlternative[];
   /** Namn ur svaret som inte fick ett eget kort (fler än fyra): deras sidor och bilder får ändå inte lånas av ett kort vars namn ingår i deras. */
   avvisade: string[];
@@ -165,6 +172,16 @@ export function clipReason(text: string | null | undefined, max = 220): string |
   return (sp > 40 ? cut.slice(0, sp) : cut).replace(/[,;:\s]+$/, "") + "…";
 }
 
+/** Procenttal ur strukturerarens svar: ett heltal 0–100, annars inget. Fältet utelämnas helt när talet saknas, så att kort utan procent ser ut som förut. */
+export function heltalProcent(v: unknown): number | null {
+  const n = typeof v === "number" ? v : typeof v === "string" && /^\s*\d{1,3}(?:[.,]\d+)?\s*%?\s*$/.test(v) ? Number(v.replace(",", ".").replace("%", "")) : NaN;
+  return Number.isFinite(n) && n >= 0 && n <= 100 ? Math.round(n) : null;
+}
+const medProcent = (v: unknown): { confidencePct?: number } => {
+  const n = heltalProcent(v);
+  return n === null ? {} : { confidencePct: n };
+};
+
 /**
  * ALLA förslag, ETT NAMN PER KORT (forslag.ts, enModellPerForslag): förslag 1 och alternativen ur strukturerarens svar. Modellnamnen rensas (se cleanModelName) ett i taget, tomma namn bort, samma modell
  * som ett tidigare förslag bort, högst fyra kort totalt, svarets ordning orörd. Står två namn på samma förslag ("Stockholm / Stockholm Premium") blir de två kort, det andra direkt efter det första.
@@ -177,8 +194,9 @@ export function forslagLista(
   links: string[],
   brand = "",
   answer = "",
-): { model: string; alternatives: ExternalAlternative[]; avvisade: string[] } {
-  const rader: ExternalAlternative[] = [{ model: primary, why: null, confidence: primaryConfidence, sourceUrl: null }];
+  primaryPct: number | null = null,
+): { model: string; alternatives: ExternalAlternative[]; avvisade: string[]; pctEtt?: number } {
+  const rader: ExternalAlternative[] = [{ model: primary, why: null, confidence: primaryConfidence, ...medProcent(primaryPct), sourceUrl: null }];
   if (Array.isArray(raw)) {
     for (const a of raw as Array<Record<string, unknown>>) {
       if (typeof a?.model !== "string") continue;
@@ -187,12 +205,13 @@ export function forslagLista(
         model: a.model,
         why: typeof a.why === "string" ? clipReason(a.why) : null,
         confidence: a.confidence === "high" || a.confidence === "medium" ? a.confidence : "low",
+        ...medProcent(a.confidencePct),
         sourceUrl: url && links.includes(url) ? url : null,
       });
     }
   }
-  const { rader: ut, kapade } = enModellPerForslag(rader, (n) => cleanModelName(n, brand), answer, links, 4);
-  return { model: ut[0]?.model ?? "", alternatives: ut.slice(1), avvisade: kapade };
+  const { rader: ut, kapade } = enModellPerForslag(rader, (n) => cleanModelName(n, brand), answer, links, 3);
+  return { model: ut[0]?.model ?? "", alternatives: ut.slice(1), avvisade: kapade, pctEtt: ut[0]?.confidencePct };
 }
 
 /** Förslag 2–4: se forslagLista. Behållen för anropare som redan har förslag 1. */
@@ -299,21 +318,25 @@ export async function structureExternalAnswer(
   const rawModel = typeof id.model === "string" ? id.model : "";
   const conf = id.confidence === "high" || id.confidence === "medium" ? id.confidence : "low";
   // ETT namn per kort: "Stockholm / Stockholm Premium" blir två kort, Stockholm först och Premium direkt efter (forslag.ts).
-  const lista = forslagLista(rawModel, conf, j.alternatives, clean, brand, answer);
+  const procentEtt = heltalProcent(j.confidencePct);
+  const lista = forslagLista(rawModel, conf, j.alternatives, clean, brand, answer, procentEtt);
   const model = lista.model;
   if (!model) throw new Error("AI-lägets svar innehöll ingen modell");
   // Alla förslag gäller samma fotograferade möbel, så typen är gemensam. Den rensade bort-ordet ("Armchair") är ofta det enda stället typen står.
   const category = pickCategory(id.category, rawModel, id.variant, answer, clean);
   j.identity = { ...id, model, category };
   const alternatives = lista.alternatives;
-  const { alternatives: _a, confidenceReason: _c, ...spec } = j;
+  const { alternatives: _a, confidenceReason: _c, confidencePct: _p, ...spec } = j;
   void _a;
   void _c;
+  void _p;
   return {
     spec: attributeSources({ ...spec, productPages: Array.isArray(spec.productPages) ? spec.productPages : [] }, model, brand, clean),
     model,
     confidence: conf,
     confidenceReason: typeof j.confidenceReason === "string" ? clipReason(j.confidenceReason) : null,
+    // Förslag 1 kan ha bytt namn eller delats (forslagLista): procenten följer med raden, inte med ursprungsnamnet.
+    confidencePct: lista.pctEtt ?? null,
     alternatives,
     avvisade: lista.avvisade,
     costUsd: out.trace.estimatedCostUsd,

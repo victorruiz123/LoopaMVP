@@ -2122,10 +2122,16 @@ html:not([data-view="desktop"]) body:has(.hur-overlay) { background: #1e1d1b; }
 .price-range-end:first-of-type { align-items: flex-start; }
 .price-range-bar {
   flex: 1; height: 6px; border-radius: 999px;
-  background: linear-gradient(90deg, var(--green), hsl(45 93% 55%) 55%, var(--accent));
+  position: relative;
+  background: linear-gradient(90deg, var(--green), hsl(45 93% 55%) 50%, var(--danger));
   /* Ändpunkterna markeras med en ljus ring i vardera änden, så stapeln läser som en
      skala med två avläsningspunkter och inte som en förloppsindikator. */
   box-shadow: inset 3px 0 0 rgba(255,255,255,0.6), inset -3px 0 0 rgba(255,255,255,0.6);
+}
+/* Där det rekommenderade priset ligger på skalan från "säljs snabbt" till "säljs långsamt". */
+.price-range-mark {
+  position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%;
+  background: var(--surface); border: 3px solid var(--ink); box-shadow: var(--shadow-card);
 }
 .price-basis { margin: 0; }
 .price-empty-title { margin: 0; font-weight: 700; }
@@ -2191,6 +2197,25 @@ html:not([data-view="desktop"]) body:has(.hur-overlay) { background: #1e1d1b; }
    redan lärt ut för "säljs snabbt" och "säljs långsamt". */
 .ladder-slider-floor::-webkit-slider-thumb { border-color: var(--green); }
 .ladder-slider-floor::-moz-range-thumb { border-color: var(--green); }
+/* Priset går från grönt (säljs snabbt, vänster) till rött (säljs långsamt, höger). Färgstoppen räknas fram
+   i PriceLadderPicker så att de sitter där de tre förslagen sitter. Faller tillbaka på plain bakgrund. */
+.ladder-slider-start::-webkit-slider-runnable-track,
+.ladder-slider-floor::-webkit-slider-runnable-track { background: var(--ladder-gradient, var(--field)); }
+.ladder-slider-start::-moz-range-track,
+.ladder-slider-floor::-moz-range-track { background: var(--ladder-gradient, var(--field)); }
+.ladder-track { position: relative; }
+/* Golvets skuggade zon: från startprisets knapp till högerkanten. Spåret är 6 px högt och ligger 11 px ner i reglagets 28 px. */
+.ladder-blocked { position: absolute; top: 11px; right: 0; height: 6px; border-radius: 0 999px 999px 0; background: rgba(255, 255, 255, 0.78); pointer-events: none; }
+.ladder-limits { margin: -5px 0 0; font-weight: 600; }
+.ladder-note { margin: -3px 0 0; font-size: var(--fs-xs); font-weight: 600; line-height: 1.4; color: var(--danger-dark); }
+.ladder-ticks { position: absolute; left: 0; right: 0; top: 20px; height: 7px; pointer-events: none; }
+.ladder-tick {
+  position: absolute; top: 0; width: 2px; height: 7px; margin-left: -1px; border-radius: 1px; background: var(--muted-soft);
+}
+.ladder-tick-default { height: 9px; width: 3px; margin-left: -1.5px; background: var(--ink); }
+.ladder-scale { display: flex; justify-content: space-between; margin-top: -2px; font-size: var(--fs-xs); font-weight: 600; }
+.ladder-scale span:first-child { color: var(--green-dark); }
+.ladder-scale span:last-child { color: var(--danger-dark); }
 .ladder-slider:focus-visible { outline: none; }
 .ladder-slider:focus-visible::-webkit-slider-thumb { box-shadow: var(--focus); }
 .ladder-slider:focus-visible::-moz-range-thumb { box-shadow: var(--focus); }
@@ -3943,7 +3968,10 @@ html:not([data-view="desktop"]) body:has(.hur-overlay) { background: #1e1d1b; }
   from { opacity: 0; transform: translateY(10px); }
   to { opacity: 1; transform: none; }
 }
-[data-view="desktop"] .screen:not(.screen-camera) { animation: screen-in 320ms var(--ease-ui) both; }
+/* backwards, INTE both: efter att animationen är klar får den inte ligga kvar som en aktiv transform. En förälder med transform (även den som en fyllande animation ger) gör `position: fixed` hos
+   alla barn relativt till sig själv i stället för fönstret — kontosteget, kvittot och processfrågan hamnade mitt på den höga granskasidan och säljaren såg en blank sida. Slutläget (opacity 1, ingen
+   transform) är detsamma som vanlig stil, så inget ändras visuellt. */
+[data-view="desktop"] .screen:not(.screen-camera) { animation: screen-in 320ms var(--ease-ui) backwards; }
 
 /* Mörka skärmar målar hela fönstret, inte sin egen spalt. Utan det här ligger
    analysvyn som en svart remsa mitt på en cremevit sida. Skuggan bär färgen ut till
@@ -5189,6 +5217,13 @@ body:has(.grind) .consent { display: none; }
 }
 .fraga-foljd textarea:focus { outline: none; border-color: var(--accent); background: var(--surface); }
 .fraga-hjalp { margin: 0; font-size: var(--fs-sm); line-height: 1.45; color: var(--muted); }
+/* Variantfrågan på samma sida som ja/nej-frågorna: modellens namn står i lugnare färg efter frågan, och
+   raden medan listan hämtas har samma tyngd som en hjälptext, inte en ny fråga. */
+.fraga-modell { font-weight: 500; color: var(--muted); }
+.fraga-laddar {
+  display: flex; align-items: center; gap: 10px; margin: 2px 4px 0;
+  font-size: var(--fs-sm); color: var(--muted);
+}
 
 .fraga-fel {
   margin: 0 4px 12px; font-size: var(--fs-sm); line-height: 1.45; color: var(--danger);
@@ -7396,3 +7431,38 @@ body:has(.pg-intro, .pg-camera, .pg-review) .guide-knapp { display: none; }
 .admin-partner-rubrik { font-size: var(--fs-base); font-weight: 700; margin: 18px 0 8px; }
 .annons-rad:has(.partner-horn) .card-row-title { padding-right: 104px; }
 .annons-topp:has(.partner-horn) h1 { padding-right: 110px; }
+/* ---- Granskningssidan (ReviewScreen): skick, mått, pris och säljknapp på en sida ---------------------------
+   Bara det som saknas i de befintliga blocken (.card-block, .price-big-card, .ladder-card, .dim-block). */
+.review-screen { display: flex; flex-direction: column; gap: 14px; padding-bottom: 96px; }
+.review-head { display: grid; gap: 8px; }
+.review-title { margin: 6px 0 0; font-size: var(--fs-xl, 26px); letter-spacing: -0.02em; line-height: 1.15; }
+.review-lede { margin: 0; line-height: 1.45; }
+.review-skick-topp { display: flex; align-items: center; gap: 16px; }
+.review-skick .v2-m-ring { width: 72px; height: 72px; flex: none; }
+.review-skick .v2-m-ring span { font-size: 34px; }
+.review-skick-namn { display: block; font-size: var(--fs-lg); letter-spacing: -0.01em; }
+.review-skick .v2-m-skador { justify-content: flex-start; margin-top: 16px; }
+.review-prelim { margin: 10px 0 0; font-size: var(--fs-sm); font-weight: 600; color: var(--amber-ink, var(--muted)); }
+.review-osakra {
+  display: grid; gap: 8px; margin-top: 16px; padding: 14px 16px;
+  border-radius: var(--r); background: var(--field); border: 1px solid var(--border);
+}
+.review-osakra p { margin: 0; }
+.review-missad { margin-top: 10px; display: inline-flex; align-items: center; gap: 6px; }
+.review-fel { margin: 0 0 6px; }
+.review-mer > summary { cursor: pointer; font-weight: 600; list-style: none; }
+.review-mer > summary::-webkit-details-marker { display: none; }
+.review-mer > summary::after { content: "＋"; float: right; color: var(--muted); }
+.review-mer[open] > summary::after { content: "－"; }
+.review-mer[open] > summary { margin-bottom: 12px; }
+/* Rutorna inuti den hopfällda ytan är avsnitt, inte egna kort: Loppisskyltens svarta ram och hårda skugga (redesign.css) ska inte dubbleras inuti en ruta som redan har dem. */
+.review-mer .card-block {
+  border: 0; border-radius: 0; background: none; box-shadow: none;
+  margin: 14px 0 0; padding: 14px 0 0; border-top: 1px solid var(--hairline);
+}
+.review-mer > summary + .card-block { margin-top: 0; padding-top: 0; border-top: 0; }
+.review-mer .review-text .card-listing-title { margin-top: 2px; }
+.review-mer > .btn-text { margin-top: 14px; padding-left: 0; }
+.review-vantar .btn { width: 100%; }
+.sell-intyg-rad { margin: 10px 0 0; line-height: 1.45; text-align: center; }
+.price-nypris { margin-top: 2px; }

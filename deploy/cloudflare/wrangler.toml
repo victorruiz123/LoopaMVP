@@ -288,6 +288,25 @@ zone_name = "loopa.nu"
 pattern = "loopa.nu/api/salj/*"
 zone_name = "loopa.nu"
 
+# SerpApi-flödet (docs/serpapi.md): identifieringen, måtten och referensbilderna via Googles AI-läge.
+# Webbens brygga (web/src/lib/serpApiBridge.ts) anropar /api/serpapi/status, /prepare, /identify,
+# /specs, /images, /session/<id> och /end RELATIVT mot sidans domän, alltså loopa.nu.
+#
+# UTAN RADEN svarar marknadssajtens Pages med appskalet — 200 text/html — på statusfrågan. Bryggen
+# läser det som "av" och installeras aldrig, och uppladdningen tar tyst den gamla identifieringen
+# (färre förslag, långsammare, ofullständiga mått). Ingenting syns för säljaren och inget fel
+# hamnar i serverloggen: statusfrågan når aldrig servern. Servern kunde alltså vara rätt rullad
+# och nyckeln satt, och flödet ändå vara av på loopa.nu.
+#
+# Bildadressen /api/serpapi/img/ hämtas av SerpApi direkt från app.loopa.nu (serpapi/session.ts,
+# publicBase) och går inte genom Workern, men täcks av samma rad.
+#
+# DEN SAKNADES LIVE 2026-11-19 trots att den stod här — se rubriken överst. Kontrollen är
+# `node kolla-rutter.mjs`: den begär /api/serpapi/x och slår larm om svaret är text/html.
+[[routes]]
+pattern = "loopa.nu/api/serpapi/*"
+zone_name = "loopa.nu"
+
 [[routes]]
 pattern = "loopa.nu/api/session*"
 zone_name = "loopa.nu"
@@ -324,4 +343,38 @@ zone_name = "loopa.nu"
 # "Skicka länk", och rutan sa bara "Något gick fel" — på app.loopa.nu fungerade det hela tiden.
 [[routes]]
 pattern = "loopa.nu/api/losenord/*"
+zone_name = "loopa.nu"
+
+# ─── Rutter som låg live men inte här (synkade 2026-11-19) ──────────────────
+#
+# Lades i Cloudflare utan att skrivas in i repot. Syftet nedan är det som går att utläsa av koden och
+# av hur adresserna svarar — kontrollera mot den som lade dem innan du ändrar något.
+
+# Workern skickar www.loopa.nu → loopa.nu (301). Se loopa-router.js. Utan rutten svarar www 404.
+[[routes]]
+pattern = "www.loopa.nu/*"
+zone_name = "loopa.nu"
+
+# /company är nedlagd: Workern 301:ar allt under den till startsidan (loopa-router.js).
+[[routes]]
+pattern = "loopa.nu/company*"
+zone_name = "loopa.nu"
+
+# Affiliate-sidan. Servern i den här mappen har bara /api/salj/affiliate och /api/admin/affiliate;
+# själva sidan /affiliate är appskalet (klienten routar).
+[[routes]]
+pattern = "loopa.nu/affiliate"
+zone_name = "loopa.nu"
+
+# Nyhetsbrevets API. OBS: servern i den här mappen har ingen /api/nyhetsbrev — live-servern svarar
+# på den (401 JSON utan inloggning), så serverkoden här ligger efter live. Rutten behövs så länge
+# marknadssajtens Pages inte ska svara där.
+[[routes]]
+pattern = "loopa.nu/api/nyhetsbrev"
+zone_name = "loopa.nu"
+
+# Versalt k: Cloudflares rutter skiljer på stor och liten bokstav, och en kampanjlänk som skrivits
+# med "K/" ska hamna på samma ställe som /k/ ovan.
+[[routes]]
+pattern = "loopa.nu/K/*"
 zone_name = "loopa.nu"

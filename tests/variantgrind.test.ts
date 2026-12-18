@@ -22,7 +22,11 @@ const X = await import("../server/src/externalImages.js");
 const CT = await import("../server/src/candidateType.js");
 const sharp = createRequire(new URL("../server/src/kandidatbild.ts", import.meta.url))("sharp") as typeof import("../server/node_modules/sharp");
 
-const JPEG = await sharp({ create: { width: 400, height: 400, channels: 3, background: { r: 190, g: 175, b: 155 } } }).jpeg().toBuffer();
+// Produktbild mot vit bakgrund (en beige "soffa" på vitt): bara sådana bilder får bli kortets bild (server/src/vitBakgrund.ts).
+const JPEG = await sharp({ create: { width: 400, height: 400, channels: 3, background: { r: 255, g: 255, b: 255 } } })
+  .composite([{ input: await sharp({ create: { width: 220, height: 120, channels: 3, background: { r: 190, g: 175, b: 155 } } }).png().toBuffer(), left: 90, top: 140 }])
+  .jpeg()
+  .toBuffer();
 
 async function medFetch<T>(fn: (hamtade: string[]) => Promise<T>): Promise<T> {
   const real = globalThis.fetch;

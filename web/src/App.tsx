@@ -4,9 +4,8 @@ import HomeScreen from "./screens/HomeScreen";
 import PhotoCaptureScreen from "./screens/PhotoCaptureScreen";
 import AnalysisScreen from "./screens/AnalysisScreen";
 import ModelSelectScreen from "./screens/ModelSelectScreen";
-import SpecsScreen from "./screens/SpecsScreen";
-import DisclosuresScreen from "./screens/DisclosuresScreen";
-import VariantScreen from "./screens/VariantScreen";
+import DisclosuresScreen, { type FragorSvar } from "./screens/DisclosuresScreen";
+import ReviewScreen from "./screens/ReviewScreen";
 import PriceScreen from "./screens/PriceScreen";
 import ResultScreen from "./screens/ResultScreen";
 import ListingScreen from "./screens/ListingScreen";
@@ -65,8 +64,11 @@ type Screen =
   | { name: "signup"; identity: FurnitureIdentity; shots?: CapturedShot[]; resume?: boolean }
   // Uppladdningen. Egen skärm för att den kan följa direkt på en registrering.
   | { name: "starting"; identity: FurnitureIdentity; shots: CapturedShot[] }
-  | { name: "identify"; jobId: string; identity: FurnitureIdentity; previewShots: CapturedShot[] }
+  | { name: "identify"; jobId: string; identity: FurnitureIdentity; previewShots: CapturedShot[]; omval?: boolean }
   | { name: "specs"; jobId: string; identity: FurnitureIdentity; previewShots: CapturedShot[] }
+  // Granskningen: skick, mått, pris och "Sälj med Loopa" på en sida. Ersätter price, analysis och result i flödet
+  // (de tre finns kvar som skärmar, men ingen väg i säljarflödet leder dit längre). Se ReviewScreen.
+  | { name: "review"; jobId: string; identity: FurnitureIdentity; previewShots: CapturedShot[] }
   | { name: "price"; jobId: string; identity: FurnitureIdentity; previewShots: CapturedShot[] }
   | { name: "analysis"; jobId: string; previewShots: CapturedShot[]; identity: FurnitureIdentity }
   | { name: "result"; jobId: string }
@@ -397,6 +399,7 @@ function FlowApp() {
       analysis: "besiktning",
       result: "skickrapport",
       listing: "fardig_annons",
+      // Granskningssidan mäter sina egna mikrosteg medan den fylls på (ReviewScreen).
     };
     const m = somMikro[screen.name];
     if (m) flode.mikro(m);
@@ -436,7 +439,7 @@ function FlowApp() {
    */
   const guideSteg: GuideSteg | null =
     screen.name === "capture" || screen.name === "signup" || screen.name === "identify" || screen.name === "specs" ||
-    screen.name === "price" || screen.name === "analysis" || screen.name === "result" || screen.name === "listing"
+    screen.name === "review" || screen.name === "price" || screen.name === "analysis" || screen.name === "result" || screen.name === "listing"
       ? screen.name
       : null;
   const guideJobb = "jobId" in screen ? screen.jobId : null;
@@ -529,6 +532,7 @@ function FlowApp() {
           <IdentifyGate
             jobId={screen.jobId}
             identity={screen.identity}
+            omval={screen.omval}
             onResolved={() =>
               setScreen({
                 name: "specs",
@@ -541,17 +545,28 @@ function FlowApp() {
         );
       case "specs":
         return (
-          // Frågorna om pälsdjur och lukt ligger framför väntan på annonsen, inte i en egen skärm i
-          // flödet: bygget pågår bakom dem. Se DisclosuresGate.
-          <DisclosuresGate jobId={screen.jobId}>
-            <VariantGate jobId={screen.jobId}>
-            <SpecsGate
-              jobId={screen.jobId}
-              onNext={() => setScreen({ ...screen, name: "price" })}
-              onBack={() => setScreen({ ...screen, name: "identify" })}
-            />
-            </VariantGate>
-          </DisclosuresGate>
+          // Frågorna ligger framför väntan på annonsen, på en enda sida: bygget pågår bakom dem. Se FragorGate.
+          // När de är besvarade går säljaren till granskningen, som själv väntar in annonsen.
+          <FragorGate
+            jobId={screen.jobId}
+            onKlar={() => setScreen({ name: "review", jobId: screen.jobId, identity: screen.identity, previewShots: screen.previewShots })}
+          />
+        );
+      case "review":
+        return (
+          <ReviewScreen
+            jobId={screen.jobId}
+            identity={screen.identity}
+            onBackToModel={() => {
+              flode.klick("byt_modell");
+              setScreen({ name: "identify", jobId: screen.jobId, identity: screen.identity, previewShots: screen.previewShots, omval: true });
+            }}
+            onHome={goHome}
+            // Hela kortet, som köparen ser det. Vägen tillbaka leder hit, till granskningen.
+            onSeeListing={(result, loopaId) => setScreen({ name: "listing", jobId: screen.jobId, result, loopaId, back: screen })}
+            onMyListings={() => setScreen({ name: "profile" })}
+            onSellAnother={goHome}
+          />
         );
       case "price":
         return (
@@ -603,7 +618,7 @@ function FlowApp() {
             onBack={() => setScreen(back)}
             // Vägen tillbaka heter det den leder till. Ur profilen ligger inte skicket bakom kortet —
             // listan över egna annonser gör det, och det är dit knappen går.
-            backLabel={back.name === "profile" ? t("Tillbaka till mina annonser") : undefined}
+            backLabel={back.name === "profile" ? t("Tillbaka till mina annonser") : back.name === "review" ? t("Granska och sälj") : undefined}
             // Borttagningen finns bara för säljarens eget kort, av samma skäl som "Till mina annonser".
             // Efteråt finns ingen annons att stå kvar på: ur profilen tillbaka till listan, annars hem.
             onDeleted={ownCard ? () => setScreen(back.name === "profile" ? { name: "profile" } : { name: "home" }) : undefined}
@@ -840,10 +855,12 @@ const UPPLADDNING_TAK_MS = 150_000;
 const EXTERNAL_IMAGES_WAIT_MS = 120_000;
 /**
  * Hur länge modellkorten hålls tillbaka i väntan på bilderna innan de visas ändå. Se IdentifyGate. Var 90 s; säljaren satt då och väntade på kort som redan var klara (2026-12-14: 41 s).
- * Nu visas de efter högst 8 s, och bilder som kommer senare tonas in (.candidate-photo img). Om den gamla avvägningen:
+ * Nu (2026-12-16, på säljarens krav: "snabbare, gå bara till länkarna") visas de direkt, med länken och säkerheten, och bilder som kommer senare tonas in (.candidate-photo img). Om den gamla avvägningen:
  * bildsökning, nedladdning och bildkontroller tar ~50 s (fyra förslag).
  */
-const REVEAL_CAP_MS = 8_000;
+const REVEAL_CAP_MS = 0;
+/** Så länge ett kort får skimra i väntan på sin bild innan det står som "ingen bild hämtades" (med länken kvar). */
+const IMAGE_PATIENCE_MS = 12_000;
 
 /**
  * SerpApi-flödet (och appskalet): skickar omslagsbilden (som standard bara den, se nedan) till Googles AI-läge i webbvyn och lämnar svaret till servern. Görs inget i den vanliga webben.
@@ -907,12 +924,26 @@ function startAiModeInApp(jobId: string, brand: string, shots: CapturedShot[]) {
  */
 async function findReferenceImages(app: LoopaAppBridge, jobId: string, brand: string, items: Array<{ model: string; productType: string | null; undertyp?: string | null }>) {
   try {
-    const first = await app.findImages({ brand, queries: items });
-    // Bildkedjan (SerpApi-flödet): det här är den enda och slutgiltiga bildsökningen. Servern kör steg B (Gemini med webbsök) för de modeller som fortfarande saknar bild och släpper väntan när allt är klart.
+    // Bildkedjan (SerpApi-flödet): bildsökningen är den enda och slutgiltiga. Servern kör steg B (Gemini med webbsök) för de modeller som fortfarande saknar bild och släpper väntan när allt är klart.
+    // PROGRESSIVT (2026-12-16): EN sökning per modell, och varje modells rader skickas till servern i samma ögonblick de kommer. Förut väntade webben på ALLA fyra (Promise.all) innan något skickades, så en
+    // enda hängande sökning höll tillbaka de tre färdiga: när SerpApis Google-API:er var nere (statussidan: "Partial System Outage") tog en sökning 45-52 s och två gav upp efter 60 s, och säljaren
+    // såg ingen bild alls på över två minuter. Nu syns de bilder som landar, och bara den slutliga listan (`final`) väntar in resten. Delsvaren är `final: false`: de nollar ingen kandidat.
     if (app.flags?.referenceChain) {
-      await postExternalImages(jobId, first, true);
+      await Promise.all(
+        items.map(async (it) => {
+          try {
+            const grupper = await app.findImages({ brand, queries: [it] });
+            await postExternalImages(jobId, grupper, false);
+          } catch (err) {
+            // En modells fall får inte stoppa de andra: den lämnas till den slutliga listan, där servern ger den sitt besked (steg B eller "ingen bild").
+            console.warn(`[loopa-app] bildsökningen för ${it.model} gav inget:`, err);
+          }
+        }),
+      );
+      await postExternalImages(jobId, [], true);
       return;
     }
+    const first = await app.findImages({ brand, queries: items });
     const { none } = await postExternalImages(jobId, first, false);
     const again = items.filter((i) => none.includes(i.model));
     if (again.length === 0) return;
@@ -944,10 +975,17 @@ function askSpecsForChoice(jobId: string, brand: string, model: string, furnitur
 function IdentifyGate({
   jobId,
   identity,
+  omval = false,
   onResolved,
 }: {
   jobId: string;
   identity: FurnitureIdentity;
+  /**
+   * Säljaren kom hit via "Byt modell" ur granskningen. Jobbet är då redan "resolved" och skulle annars visa
+   * "bygger annonsen" för alltid — ingenting här kallar onResolved utan ett nytt val. De fyra korten ligger
+   * kvar på jobbet, så de visas igen och ett nytt val går genom `choose` som första gången.
+   */
+  omval?: boolean;
   onResolved: () => void;
 }) {
   const t = useT();
@@ -966,7 +1004,7 @@ function IdentifyGate({
   const [searchError, setSearchError] = useState<string | null>(null);
   /** När väljarskärmen först såg att bildsökningen (SerpApi-flödet) var på väg. Se väntans tak nedan. */
   const imagesPendingSince = useRef<number | null>(null);
-  const { job, gaveUp, failed: jobFailed } = useJobPoll(
+  const { job: pollat, gaveUp, failed: jobFailed } = useJobPoll(
     jobId,
     // Slutar först när bilderna landat också — annars stannar pollningen i samma ögonblick som
     // kandidaterna kommer, och bilderna som hämtas strax efter når aldrig skärmen.
@@ -989,6 +1027,48 @@ function IdentifyGate({
     inApp(),
   );
   const failed = jobFailed && !inApp();
+  const jobGrund: ConditionJob | null =
+    omval && !sent && pollat?.identityStatus === "resolved" && (pollat.candidates?.length ?? 0) > 0
+      ? { ...pollat, identityStatus: "needs_selection", externalImagesPending: false }
+      : pollat;
+  /**
+   * SENA BILDER OCH LÄNKAR (2026-12-18): pollningen ovan slutar när korten har sin första bild. Servern läser dock produktsidorna färdigt i bakgrunden (bindaSenaLankbilder) och byter då en lånad
+   * storleksbild mot modellens egen och sätter kortets länk ("Se modellen hos …"). Det hände efter att korten visats, så Zyl Ø50 stod utan länk fast servern hade den. Därför hämtas jobbet var tredje
+   * sekund i högst 45 s efter att korten visats, och bara bild, bildkälla och länk läggs över på korten: inget annat ändras och valet som säljaren gör påverkas inte.
+   */
+  const harValkort = jobGrund?.identityStatus === "needs_selection" && (jobGrund.candidates?.length ?? 0) > 0;
+  const [senaJobb, setSenaJobb] = useState<ConditionJob | null>(null);
+  useEffect(() => {
+    if (!inApp() || !harValkort || sent) return;
+    let avbruten = false;
+    let timer = 0;
+    const slut = Date.now() + 45_000;
+    const tick = async () => {
+      if (avbruten || Date.now() > slut) return;
+      try {
+        const j = await getJob(jobId);
+        if (!avbruten) setSenaJobb(j);
+      } catch {
+        /* nästa varv försöker igen */
+      }
+      if (!avbruten) timer = window.setTimeout(tick, 3000);
+    };
+    timer = window.setTimeout(tick, 3000);
+    return () => {
+      avbruten = true;
+      window.clearTimeout(timer);
+    };
+  }, [jobId, harValkort, sent, searchKey]);
+  const job: ConditionJob | null =
+    jobGrund && senaJobb && jobGrund.identityStatus === "needs_selection"
+      ? {
+          ...jobGrund,
+          candidates: (jobGrund.candidates ?? []).map((c) => {
+            const n = senaJobb.candidates?.find((x) => x.model === c.model);
+            return n && n.imageUrl && (n.imageUrl !== c.imageUrl || n.sourceUrl !== c.sourceUrl) ? { ...c, imageUrl: n.imageUrl, imageSource: n.imageSource, sourceUrl: n.sourceUrl } : c;
+          }),
+        }
+      : jobGrund;
 
   /**
    * SerpApi-flödet: modellkorten visas inte förrän bilderna är klara OCH inladdade i webbläsaren — annars står korten och skimrar och bilder poppar in en och en. Under tiden visar
@@ -1032,6 +1112,17 @@ function IdentifyGate({
     const id = window.setTimeout(() => setTick((n) => n + 1), Math.max(0, REVEAL_CAP_MS - (Date.now() - (cardsSeenAt.current ?? Date.now()))) + 50);
     return () => window.clearTimeout(id);
   }, [hasCards, overRevealCap]);
+
+  // Skimret har en tidsgräns (IMAGE_PATIENCE_MS): skärmen ritas om en gång i sekunden så länge bildsökningen pågår, annars står skimret kvar tills nästa pollning råkar ge en ny ritning.
+  const imagesPendingFlag = !!job?.externalImagesPending;
+  useEffect(() => {
+    if (!inApp() || !imagesPendingFlag) return;
+    const id = window.setInterval(() => {
+      if (imagesPendingSince.current !== null && Date.now() - imagesPendingSince.current > IMAGE_PATIENCE_MS + 1500) window.clearInterval(id);
+      setTick((n) => n + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [imagesPendingFlag]);
 
   // Servern flippar jobbet till sökläge INNAN den svarar, så det beskedet är allt som behövs för att
   // lämna över väntan till pollningen.
@@ -1108,8 +1199,11 @@ function IdentifyGate({
   // fick några nya förslag.
   const note = searchError ?? (stalled ? null : job?.identityError ?? null);
   // Medan bildsökningen är på väg skimrar ett kort som serverns egen bildjakt gav upp på, i stället för att visa "Ingen bild" som sedan byts mot en bild.
-  const waitingForImages = !!job?.externalImagesPending && Date.now() - (imagesPendingSince.current ?? Date.now()) < EXTERNAL_IMAGES_WAIT_MS;
-  const candidates = (job?.candidates ?? []).map((c) => (waitingForImages && c.imageUrl === null ? { ...c, imageUrl: undefined } : c));
+  const imagesPendingNow = !!job?.externalImagesPending && Date.now() - (imagesPendingSince.current ?? Date.now()) < EXTERNAL_IMAGES_WAIT_MS;
+  // Tidsgräns för skimret (2026-12-16, säljarens krav): efter IMAGE_PATIENCE_MS står korten med "ingen bild hämtades" och sin länk i stället för att skimra. En bild som ändå kommer senare tonas in.
+  const waitingForImages = imagesPendingNow && Date.now() - (imagesPendingSince.current ?? Date.now()) < IMAGE_PATIENCE_MS;
+  const imagesLate = imagesPendingNow && !waitingForImages;
+  const candidates = (job?.candidates ?? []).map((c) => (waitingForImages && c.imageUrl === null ? { ...c, imageUrl: undefined } : imagesLate && c.imageUrl === undefined ? { ...c, imageUrl: null } : c));
   return (
     <>
       <Mikro namn="valjer_modell" />
@@ -1140,46 +1234,38 @@ function IdentifyGate({
 }
 
 /**
- * Väntan efter modellvalet, använd till något: frågorna om pälsdjur, lukt och — för stolar — antal.
+ * Frågorna efter modellvalet, på EN sida: pälsdjur, lukt, antal stolar (om stol) och variant.
  *
- * Annonsen byggs i bakgrunden hela tiden — pollningen i SpecsGate under sköter den — så frågorna
- * kostar ingen extra sekund. De ligger FÖRE väntan och inte efter: en säljare som svarat medan bygget
- * pågick har i bästa fall aldrig sett en laddskärm alls.
+ * Förut två grindar efter varandra (DisclosuresGate, sedan VariantGate), två skärmar med var sin "Fortsätt".
+ * De är samma sorts sak — uppgifter bara säljaren har — och besvaras medan annonsen byggs, så de hör ihop.
+ * Se DisclosuresScreen för varför varje fråga ställs och hur variantfrågan beter sig.
  *
- * `sellerDisclosures` på jobbet är minnet. En omladdning mitt i väntan, eller en väg tillbaka via
- * "Byt modell", ska inte ställa samma frågor igen.
+ * Annonsen byggs i bakgrunden hela tiden — pollningen i ReviewScreen sköter den — så frågorna kostar
+ * ingen extra sekund. De ligger FÖRE väntan och inte efter: en säljare som svarat medan bygget pågick har i
+ * bästa fall aldrig sett en laddskärm alls.
  *
- * `chairLike` avgör om den tredje frågan ställs. Den läses ur samma hämtning som svaren: servern
- * satte den vid modellvalet, alltså innan den här skärmen ens ritades.
+ * `sellerDisclosures` och `variantChosen` på jobbet är minnet. En omladdning mitt i väntan, eller en väg
+ * tillbaka via "Byt modell", ska inte ställa samma frågor igen — och har säljaren bara svarat på det ena står
+ * bara det andra kvar.
  *
- * ETT MISSLYCKAT SPARANDE STOPPAR INGEN. Svaren gör annonsen bättre; de är inte villkoret för att få
- * en. Faller anropet visas felet och nästa tryck går vidare ändå — resten av flödet är kvar, och
- * annonsen står utan stycket "Från säljaren" i stället för att säljaren står utan annons.
+ * VARIANTLISTAN har ett tak på tolv sekunder. Har den inte kommit då går säljaren vidare utan frågan: annonsen
+ * blir som förut, med en gissad variant, och det är fortfarande bättre än en skärm som snurrar på något som
+ * bara gör annonsen bättre, inte möjlig. Frågan ställs bara när det finns minst två att välja mellan.
+ *
+ * ETT MISSLYCKAT SPARANDE STOPPAR INGEN. Svaren gör annonsen bättre; de är inte villkoret för att få en.
+ * Faller anropet visas felet och nästa tryck går vidare ändå — annonsen står då utan stycket "Från säljaren"
+ * eller med en gissad variant, i stället för att säljaren står utan annons.
  */
-/**
- * "Välj variant", direkt efter frågorna om pälsdjur och lukt.
- *
- * VARFÖR EFTER OCH INTE FÖRE. Listan hämtas i bakgrunden när modellen valts (pipeline/varianter.ts på
- * servern) och tar några sekunder. Frågorna om pälsdjur och lukt är den enda tid i flödet som ändå är
- * väntan — hämtningen hinner alltså bli klar medan säljaren svarar på dem, och variantfrågan kostar
- * ingen egen paus.
- *
- * FRÅGAN STÄLLS BARA NÄR DET FINNS MINST TVÅ VARIANTER. En modell som bara finns i ett utförande ger
- * inget val, och en skärm med ett enda alternativ är ett tryck utan innehåll. Samma sak när listan
- * uteblir: en modell Gemini inte känner igen, eller ett anrop som föll, ska inte lägga en fråga i
- * vägen som säljaren ändå inte kan svara bättre på än vi.
- *
- * VÄNTAN HAR ETT TAK. Har listan inte kommit inom tolv sekunder går säljaren vidare utan frågan.
- * Annonsen blir då som förut — gissad variant — och det är fortfarande bättre än en skärm som står
- * och snurrar på en uppgift som bara gör annonsen bättre, inte möjlig.
- */
-function VariantGate({ jobId, children }: { jobId: string; children: ReactNode }) {
+function FragorGate({ jobId, onKlar }: { jobId: string; onKlar: () => void }) {
+  const t = useT();
   const [job, setJob] = useState<ConditionJob | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  /** Variantlistan har haft sin tid (12 s) utan att komma: ingen variantfråga. */
+  const [variantTidenUte, setVariantTidenUte] = useState(false);
   const [klar, setKlar] = useState(false);
-  const [svarat, setSvarat] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** Ett andra tryck efter ett fall betyder "gå vidare ändå" — samma regel som i DisclosuresGate. */
+  /** Ett andra tryck efter ett fall betyder "strunt i det, gå vidare". */
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -1190,13 +1276,17 @@ function VariantGate({ jobId, children }: { jobId: string; children: ReactNode }
         const j = await getJob(jobId);
         if (avbruten) return;
         setJob(j);
+        setLoaded(true);
         // undefined = hämtningen pågår fortfarande. null/[] = det blir ingen fråga.
-        if (j.variantOptions !== undefined || j.variantChosen != null || Date.now() > slutar) {
-          setKlar(true);
-          return;
-        }
+        if (j.variantOptions !== undefined || j.variantChosen != null) return;
       } catch {
-        if (Date.now() > slutar) return setKlar(true);
+        // Går hämtningen inte fram ställs frågorna. Att hoppa över dem för ett nätverksfel vore att tappa
+        // dem tyst; att ställa dem en andra gång kostar bara ett par tryck.
+        if (!avbruten) setLoaded(true);
+      }
+      if (Date.now() > slutar) {
+        if (!avbruten) setVariantTidenUte(true);
+        return;
       }
       if (!avbruten) window.setTimeout(titta, 1200);
     }
@@ -1206,78 +1296,18 @@ function VariantGate({ jobId, children }: { jobId: string; children: ReactNode }
     };
   }, [jobId]);
 
-  async function valj(variant: string) {
-    flode.klick("variant_vald");
-    if (failed) return setSvarat(true);
-    setSaving(true);
-    setError(null);
-    try {
-      await selectVariant(jobId, variant);
-      setSvarat(true);
-    } catch (err) {
-      flode.fel("variant_sparfel");
-      setFailed(true);
-      setError(
-        `${err instanceof Error ? err.message : "Varianten kunde inte sparas."} Tryck igen för att gå vidare utan den.`,
-      );
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  if (!klar) return <BuildingListing identity={job?.identity ?? null} />;
-  const varianter = job?.variantOptions ?? [];
-  if (svarat || job?.variantChosen != null || varianter.length < 2) return <>{children}</>;
-  return (
-    <>
-    <Mikro namn="variant" />
-    <VariantScreen
-      brand={job?.identity?.brand ?? null}
-      model={job?.identity?.model ?? null}
-      varianter={varianter}
-      onDone={valj}
-      saving={saving}
-      error={error}
-    />
-    </>
-  );
-}
-
-function DisclosuresGate({ jobId, children }: { jobId: string; children: ReactNode }) {
-  const t = useT();
-  const [answered, setAnswered] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  /** Ett andra tryck efter ett fall betyder "strunt i det, gå vidare". */
-  const [failed, setFailed] = useState(false);
-  const [job, setJob] = useState<ConditionJob | null>(null);
-  const [loaded, setLoaded] = useState(false);
-
-  // En enda hämtning, bara för att se om frågorna redan är besvarade. Pollningen som håller reda på
-  // annonsen bor i SpecsGate — den här grinden behöver inte veta hur bygget går.
-  useEffect(() => {
-    let avbruten = false;
-    getJob(jobId)
-      .then((j) => !avbruten && setJob(j))
-      // Går hämtningen inte fram ställs frågorna. Att hoppa över dem för ett nätverksfel vore att
-      // tappa dem tyst; att ställa dem en andra gång kostar bara två tryck.
-      .catch(() => {})
-      .finally(() => !avbruten && setLoaded(true));
-    return () => {
-      avbruten = true;
-    };
-  }, [jobId]);
-
-  async function done(svar: { pets: boolean; smell: boolean; smellNote: string | null; chairCount: number | null }) {
+  async function done(svar: FragorSvar | null, variant: string | null) {
     flode.klick("fragor_skickade");
-    if (failed) return setAnswered(true);
+    if (variant) flode.klick("variant_vald");
+    if (failed) return setKlar(true);
     setSaving(true);
     setError(null);
     try {
-      await saveDisclosures(jobId, svar);
-      setAnswered(true);
+      if (svar) await saveDisclosures(jobId, svar);
+      if (variant) await selectVariant(jobId, variant);
+      setKlar(true);
     } catch (err) {
-      flode.fel("fragor_sparfel");
+      flode.fel(svar ? "fragor_sparfel" : "variant_sparfel");
       setFailed(true);
       setError(
         `${err instanceof Error ? err.message : t("Vi kunde inte spara svaren just nu.")} ${t("Tryck igen för att gå vidare utan dem.")}`,
@@ -1287,84 +1317,38 @@ function DisclosuresGate({ jobId, children }: { jobId: string; children: ReactNo
     }
   }
 
-  // Tills jobbet lästs vet vi inte om frågorna redan är ställda, och en skärm som blinkar förbi är
-  // värre än en kort väntan. Bygget pågår ändå bakom.
-  if (!loaded) return <BuildingListing identity={job?.identity ?? null} />;
-  if (answered || job?.sellerDisclosures) return <>{children}</>;
+  const visaFragor = !job?.sellerDisclosures;
+  const valdVariant = job?.variantChosen != null;
+  const varianter = job?.variantOptions ?? [];
+  const variantFraga = !valdVariant && varianter.length >= 2;
+  const variantLaddar = !valdVariant && job?.variantOptions === undefined && !variantTidenUte;
+  // Inget att fråga: svaren finns redan, och varianten är vald eller blir ingen fråga.
+  const slut = loaded && (klar || (!visaFragor && !variantFraga && !variantLaddar));
+  useEffect(() => {
+    if (slut) onKlar();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slut]);
+
+  // Tills jobbet lästs vet vi inte om frågorna redan är ställda, och en skärm som blinkar förbi är värre än en
+  // kort väntan. Bygget pågår ändå bakom.
+  if (!loaded || slut) return <BuildingListing identity={job?.identity ?? null} />;
+  // Bara varianten kvar och listan är ännu på väg: ingen tom skärm, utan samma väntan som annars.
+  if (!visaFragor && !variantFraga && variantLaddar) return <BuildingListing identity={job?.identity ?? null} />;
+
   return (
     <>
       <Mikro namn="fragor" />
-      <DisclosuresScreen onDone={done} saving={saving} error={error} chairLike={!!job?.chairLike} />
-    </>
-  );
-}
-
-/** Väntar in annonsen efter modellvalet. */
-function SpecsGate({ jobId, onNext: vidare, onBack: tillbaka }: { jobId: string; onNext: () => void; onBack: () => void }) {
-  const t = useT();
-  // Varje väg ut ur grinden mäts här, en gång, i stället för vid varje knapp nedan.
-  const onNext = () => {
-    flode.klick("matt_nasta");
-    vidare();
-  };
-  const onBack = () => {
-    flode.klick("byt_modell");
-    tillbaka();
-  };
-  const { job, gaveUp, failed } = useJobPoll(jobId, (j) => {
-    const l = j.result?.listing ?? j.pendingListing;
-    // `improving` betyder att fas 2 fortfarande söker vidare på egen hand. Skärmen visar det den har
-    // med en gång — säljaren ska aldrig vänta på ett omförsök — men pollningen får inte sluta här,
-    // för då fryser kortet på det första svaret och ett bättre landar osett i jobbet.
-    return !!l && l.status !== "pending" && !l.improving;
-  });
-
-  // `pendingListing` finns för att annonsen kan bli klar innan skickresultatet — och när skicket FALLER
-  // kommer resultatet aldrig. Att bara läsa `result.listing` betydde att en färdig annons låg
-  // oåtkomlig medan skärmen snurrade i evighet.
-  const listing = job?.result?.listing ?? job?.pendingListing;
-  if (!listing && (gaveUp || failed)) {
-    return (
-      <div className="screen screen-light center-column">
-        <FelEnGang namn="annons_misslyckad" detalj={gaveUp ? "inget_svar" : "jobbet_foll"} />
-        <h2 className="failure-title">{t("Annonsen blev inte klar")}</h2>
-        <p className="muted small">{gaveUp ? t("Vi fick inget svar från servern.") : job?.error}</p>
-        <button className="btn btn-primary" onClick={onNext}>
-          {t("Fortsätt ändå")}
-        </button>
-        <button className="btn btn-text" onClick={onBack}>
-          {t("Byt modell")}
-        </button>
-      </div>
-    );
-  }
-  if (!listing || listing.status === "pending") {
-    return (
-      <>
-        <Mikro namn="vantar_annons" />
-        <BuildingListing identity={job?.identity ?? null} />
-      </>
-    );
-  }
-  if (!listing.result) {
-    return (
-      <div className="screen screen-light center-column">
-        <FelEnGang namn="annons_misslyckad" detalj="ingen_annons" />
-        <h2 className="failure-title">{t("Annonsen kunde inte skapas")}</h2>
-        <p className="muted small">{listing.unavailableReason}</p>
-        <button className="btn btn-primary" onClick={onNext}>
-          {t("Fortsätt till priset ändå")}
-        </button>
-        <button className="btn btn-text" onClick={onBack}>
-          {t("Byt modell")}
-        </button>
-      </div>
-    );
-  }
-  return (
-    <>
-      <Mikro namn="matt" />
-      <SpecsScreen jobId={jobId} card={listing.result} onNext={onNext} onBack={onBack} />
+      {variantFraga && <Mikro namn="variant" />}
+      <DisclosuresScreen
+        onDone={done}
+        saving={saving}
+        error={error}
+        chairLike={!!job?.chairLike}
+        visaFragor={visaFragor}
+        modell={[job?.identity?.brand, job?.identity?.model].filter(Boolean).join(" ") || null}
+        varianter={variantFraga ? varianter : null}
+        variantLaddar={variantLaddar}
+      />
     </>
   );
 }

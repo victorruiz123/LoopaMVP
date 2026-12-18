@@ -41,6 +41,7 @@ import { store } from "./butik/store.js";
 import { loopaIdFor } from "./loopaId.js";
 import type { BlocketPublication, ConditionJob, KanalOmlaggning, KanalPris, PriceLadder, TraderaPublication } from "./types.js";
 import type { PubliceringsUtfall } from "./integrations/omlaggning.js";
+import { prisGranser, type PrisTal } from "./priceLimits.js";
 
 /** 15 % i veckan. Kan sättas per annons, men det här är förvalet hela funktionen är byggd kring. */
 export const DEFAULT_WEEKLY_DROP = 0.15;
@@ -160,6 +161,22 @@ export function makePriceLadder(input: LadderInput): PriceLadder | { error: stri
     chosenAt: new Date().toISOString(),
     listingMode: null,
   };
+}
+
+/**
+ * Flyttar en sparad plan som ännu inte startats in i gränserna för ett (nytt) pris — se priceLimits.ts. Priset kan sjunka efter att säljaren valt sitt spann (en skada tillkom vid granskningen),
+ * och då ska ett startpris som var tillåtet nyss inte stå kvar över det nya taket. Returnerar den nya planen, eller null när inget behövde ändras (eller planen redan går: en annons som ligger
+ * ute rörs inte här). Säljarens takt behålls. Ren funktion.
+ */
+export function begransaPlan(ladder: PriceLadder, price: PrisTal | null | undefined): PriceLadder | null {
+  if (klockanStartad(ladder)) return null;
+  const g = prisGranser(price);
+  if (!g) return null;
+  const startPrice = Math.min(ladder.startPrice, g.startMax);
+  const floorPrice = Math.min(startPrice, Math.max(ladder.floorPrice, g.floorMin));
+  if (startPrice === ladder.startPrice && floorPrice === ladder.floorPrice) return null;
+  const ny = makePriceLadder({ startPrice, floorPrice, weeklyDropPct: ladder.weeklyDropPct });
+  return "error" in ny ? null : ny;
 }
 
 /**

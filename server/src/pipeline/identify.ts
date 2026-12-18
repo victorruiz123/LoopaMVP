@@ -16,22 +16,25 @@ import { fargForAnnons, fargerI } from "./farg.js";
 import { mergeSpecs } from "../specHarvest.js";
 import { mattminnetsRader } from "../mattminne.js";
 import { getJob, getJobSync, jobDir, persist } from "../jobStore.js";
-import { lokalKandidatbild, registreradKandidatbild, registreraKandidatbilder } from "../kandidatbild.js";
-import { arAnnonssajt, beskrivningUr, losFranSokningar, referensKedjaPa, registerTyp, saljarbild, unikaKallor, valMax, valjBland, valjCtx, type RefKandidat } from "../referensbild.js";
-import { forvarmLankbilder, lankarForKort, lankarForModell, lankarIKategorin, losLankbilder, lankarUrSvaret, sidansStorlek } from "../lankbilder.js";
-import { cmTal, lankarPerKort, puffarPerKort, type Forslagskalla } from "../forslagskallor.js";
+import { lokalKandidatbild, registreradKallank, registreradKandidatbild, registreraKandidatbilder } from "../kandidatbild.js";
+import { arAnnonssajt, beskrivningUr, losFranSokningar, referensKedjaPa, registerTyp, saljarbild, unikaKallor, valMax, valjBland, valjCtx, type RefKandidat, type RefTraff } from "../referensbild.js";
+import { forvarmLankbilder, lankarForKort, lankarForModell, lankarIKategorin, losFranLankar, losLankbilder, lankarUrSvaret, sidansStorlek } from "../lankbilder.js";
+import { cmTal, lankarPerKort, puffarPerKort, storlekPaSidan, type Forslagskalla } from "../forslagskallor.js";
 import { delaStorlek, sammaBasnamn } from "../storlek.js";
 import { recordCost } from "../cost/jobCost.js";
 import { RESEARCH_MODEL } from "../research/config.js";
 import { proposalNames } from "../serpapi/prompts.js";
 import { bildtestPa } from "../serpapi/bildtest.js";
 import { valjGoogleBilder } from "../serpapi/bildrader.js";
-import { bedomReferensbild, rostaTyp, typFranFoto, typfamilj } from "../candidateType.js";
+import { bedomReferensbild, rostaTyp, typFranFoto, typfamilj, undertypFranTyp } from "../candidateType.js";
 import { pickReferenceRows, undertypForKandidat, valjReferensbild, type ReferenceCheck } from "../externalImages.js";
 import { lankFelUtforande, registerTyp as jaktensRegisterTyp, utforandeForKandidat } from "../variantgrind.js";
+import { kortLank, renFamiljesida } from "../kortlank.js";
 import { langreSyskon } from "../forslag.js";
 import { utgangenFor } from "../forslag.js";
-import { estimatePrice, pricingSignature, synkaStolpris, takeSpeculativePrice } from "../pricing.js";
+import { estimatePrice, forvarmaPris, pricingSignature, synkaStolpris, takeSpeculativePrice } from "../pricing.js";
+import { coverFirst } from "./cover.js";
+import { loadImageAsBase64 } from "../imageUtils.js";
 import { kanVaraStol } from "../stolPris.js";
 import { slugKey } from "../research/normalize.js";
 import { cleanExternalLinks, mergeExternalSpec, pickModelPage, specHasFacts, structureExternalAnswer, structureExternalSpecs, tagForberedd } from "../externalIdentify.js";
@@ -891,6 +894,17 @@ export function finalizeWithModel(jobId: string, resolution: Resolution): Promis
   return withCostScope({ jobId, stage: "listing" }, () => finalizeWithModelInner(jobId, resolution));
 }
 
+/** Omslagsfotot som base64 till prisfrågan (se VARIANTER i serpapi/pris.ts: en fråga med foto svarar när ren text inte gör det). Best-effort: saknas filen frågas priset utan foto. */
+async function omslagBase64(dir: string, images: CapturedImage[], coverImageId: string | null): Promise<string | null> {
+  const first = coverFirst(images, coverImageId)[0];
+  if (!first) return null;
+  try {
+    return (await loadImageAsBase64(path.join(dir, "originals", first.path))).base64;
+  } catch {
+    return null;
+  }
+}
+
 async function finalizeWithModelInner(jobId: string, resolution: Resolution): Promise<void> {
   const job = getJobSync(jobId) ?? (await getJob(jobId));
   if (!job) return;
@@ -1180,6 +1194,9 @@ async function finalizeWithModelInner(jobId: string, resolution: Resolution): Pr
    */
   const pricePromise = withCostScope({ jobId, stage: "price" }, async () => {
     await setTask(jobId, "price", "running", { restart: true });
+    // Prisfrågan startar NU, parallellt med skickbedömningen (2026-12-17: priset fick förut vänta in besiktningen och räknades sedan fram: 6–100 s efter modellvalet). Rutnätet beror inte på skadorna;
+    // skicket väljer bara rad i det. Har förvärmningen redan körts när korten visades delar den här samma beräkning (prisminne.ts).
+    forvarmaPris({ brand, model }, job.selected?.productType ?? null, await omslagBase64(dir, images, null));
     // Priset behöver skadelistan. Skickbedömningen kör i sitt eget spår och kan mycket väl vara klar.
     const ready = await waitForCondition(jobId);
     if (!ready?.result) {
@@ -1201,7 +1218,7 @@ async function finalizeWithModelInner(jobId: string, resolution: Resolution): Pr
         { brand, model },
         ready.result.damages,
         ready.result.grade?.canonicalCondition ?? null,
-        null,
+        await omslagBase64(dir, images, ready.result.coverImageId ?? null),
         undefined,
         // Samma möbeltyp som `chairLike` ovan avgjordes på. Utan den kunde prisvägen svara nej på
         // stolsfrågan efter att den här funktionen redan svarat ja — och då frågas säljaren om
@@ -1443,7 +1460,7 @@ export async function applyExternalIdentification(
           // Samma värden som kortets egna längre ned: länken (förslag 1 faller tillbaka på första länken), typen och undertypen.
           const egna = lankarForKort(lankarIKategorin(lankar, typ, [brand, ...namn]), n, namn);
           const sida = pickModelPage(egna, n, brand) ?? (i === 0 ? egna.find((u) => !arAnnonssajt(u)) ?? null : null);
-          return { brand, model: n, productType: typ, undertyp: undertypForKandidat(answer, n, [], sida), utforande: typfamilj(typ) === "soffa" ? utforandeForKandidat(answer, n, namn) : null, sourceUrl: sida, beskrivning: beskrivningUr(answer, n).beskrivning || null };
+          return { brand, model: n, productType: typ, undertyp: undertypFranTyp(typ) ?? undertypForKandidat(answer, n, [], sida), utforande: typfamilj(typ) === "soffa" ? utforandeForKandidat(answer, n, namn) : null, sourceUrl: sida, beskrivning: beskrivningUr(answer, n).beskrivning || null };
         }),
         lankar,
       ),
@@ -1495,12 +1512,13 @@ export async function applyExternalIdentification(
   const perKort = lankarPerKort(modeller, (opts.forslagLankar ?? []).map((f) => ({ rubrik: f.rubrik, lankar: f.lankar.filter((l) => tillatna.has(l)) })));
   // Puffarna ur samma rubriker: kortnamnet har ofta tappat ordet, och bildkontrollen ska veta att den letar efter en puff.
   const puffar = !typfamilj(category) || typfamilj(category) === "stol" ? puffarPerKort(modeller, opts.forslagLankar ?? []) : new Set<string>();
-  const mk = (model: string, confidence: "strong" | "likely" | "possible", evidence: string, detail: string | null, sourceUrl: string | null): ModelCandidate => ({
+  const mk = (model: string, confidence: "strong" | "likely" | "possible", evidence: string, detail: string | null, sourceUrl: string | null, confidencePct: number | null = null): ModelCandidate => ({
     brand,
     model,
     variant: typeof id.variant === "string" && model === structured.model ? id.variant : null,
     productType: category,
     confidence,
+    ...(confidencePct !== null ? { confidencePct } : {}),
     distinguishingDetail: detail,
     evidence: [evidence],
     sourceUrl,
@@ -1508,12 +1526,12 @@ export async function applyExternalIdentification(
   });
   // Förslag 1 faller tillbaka på första länken (svarets källista handlar om det); ett alternativ får aldrig en orelaterad länk: dess referensbilder hämtas därifrån.
   const candidates: ModelCandidate[] = [
-    mk(structured.model, level(structured.confidence), structured.confidenceReason || "Pekades ut av Googles AI-läge utifrån bilderna.", structured.confidenceReason?.slice(0, 160) ?? null, pickModelPage(egna(structured.model), structured.model, brand) ?? egna(structured.model).find((u) => !arAnnonssajt(u)) ?? null),
-    ...structured.alternatives.map((a) => mk(a.model, level(a.confidence), a.why || "Nämndes som alternativ av Googles AI-läge.", a.why?.slice(0, 160) ?? null, a.sourceUrl && egna(a.model).includes(a.sourceUrl) ? a.sourceUrl : pickModelPage(egna(a.model), a.model, brand))),
+    mk(structured.model, level(structured.confidence), structured.confidenceReason || "Pekades ut av Googles AI-läge utifrån bilderna.", structured.confidenceReason?.slice(0, 160) ?? null, pickModelPage(egna(structured.model), structured.model, brand) ?? egna(structured.model).find((u) => !arAnnonssajt(u)) ?? null, structured.confidencePct),
+    ...structured.alternatives.map((a) => mk(a.model, level(a.confidence), a.why || "Nämndes som alternativ av Googles AI-läge.", a.why?.slice(0, 160) ?? null, a.sourceUrl && egna(a.model).includes(a.sourceUrl) ? a.sourceUrl : pickModelPage(egna(a.model), a.model, brand), a.confidencePct ?? null)),
   ];
   // Undertypen varje kandidat menar (en NORDVIKEN-BARSTOL är inte NORDVIKEN-matstolen), ur kandidatens egna ord. Går in i bildsökningen och bildkontrollen.
   for (const c of candidates) {
-    c.undertyp = puffar.has(c.model) ? "puff" : undertypForKandidat(answer, c.model, [c.distinguishingDetail, ...(c.evidence ?? [])], c.sourceUrl);
+    c.undertyp = puffar.has(c.model) ? "puff" : undertypFranTyp(category) ?? undertypForKandidat(answer, c.model, [c.distinguishingDetail, ...(c.evidence ?? [])], c.sourceUrl);
     c.utforande = utforandeFor(c.model);
     c.discontinued = utgangenFor(answer, c.model) ?? (c.model === structured.model && typeof id.discontinued === "boolean" ? id.discontinued : null);
     const citerade = perKort.get(c.model);
@@ -1522,6 +1540,10 @@ export async function applyExternalIdentification(
     const egen = citerade ? lankarForModell(tillRefKandidat(c, answer, candidates), []).produkt[0] : undefined;
     if (egen) c.sourceUrl = egen;
     else if (c.sourceUrl && !adressPassarMattet(c.sourceUrl, c.model)) c.sourceUrl = null;
+    // LÄNKEN UNDER KORTET (kortlank.ts): adressen måste bära modellens eget namn, annars ingen länk. Förut fick "Valen 250" och "Valen 330" Sweefs Elefanten-sida: länkvalet ovan kastar Valen-sidorna
+    // för dem (kortet "Valen (XL)" har ett kortare namn som ingår i deras), och märkets egen sajt räckte för att en annan modells sida skulle bli kvar.
+    const lankPool = [...new Set([...katLankar, ...(c.sourceUrl ? [c.sourceUrl] : [])])].filter((l) => (adressPassarMattet(l, c.model) || renFamiljesida(l, c.model)) && !lankFelUtforande(typfamilj(category), c.utforande ?? null, l, [brand, c.model]));
+    c.sourceUrl = kortLank(lankPool, c.model, brand, c.sourceUrl ?? null);
   }
   // Registrets bilder FÖRST, och redan innan korten sparas: en modell som någon sett förut (och vars bild klarat alla kontroller) har bilden framme när skärmen ritas, och appen behöver inte söka den.
   await Promise.all(
@@ -1530,6 +1552,9 @@ export async function applyExternalIdentification(
       if (hit) {
         c.imageUrl = hit;
         c.imageSource = "register";
+        // Sidan bilden hämtades från följer med bilden (en bild utan länk går inte att kontrollera). Sidans rubrik prövas mot kortets storlek strax nedan, som för varje annan länk.
+        const kalla = c.sourceUrl ? null : await registreradKallank(c.brand, c.model, registerTyp(c, answer)).catch(() => null);
+        if (kalla) c.sourceUrl = kalla;
       }
     }),
   );
@@ -1550,7 +1575,8 @@ export async function applyExternalIdentification(
   if (referensKedjaPa()) {
     const saknar = candidates.filter((c) => !c.imageUrl);
     if (saknar.length > 0) {
-      const traffar = await withCostScope({ jobId, stage: "identify" }, () => losLankbilder(jobId, saknar.map((c) => tillRefKandidat(c, answer, candidates)), lankar, Number(process.env.LOOPA_REFERENS_A_MS ?? 20_000) || 20_000)).catch(() => new Map<string, { url: string; source: string; steg: string }>());
+      const refs = saknar.map((c) => tillRefKandidat(c, answer, candidates));
+      const traffar = await withCostScope({ jobId, stage: "identify" }, () => losLankbilder(jobId, refs, lankar, Number(process.env.LOOPA_REFERENS_A_MS ?? 4_000) || 4_000)).catch(() => new Map<string, { url: string; source: string; steg: string }>());
       for (const c of saknar) {
         const t = traffar.get(c.model) as { url: string; source: string; steg: string; delad?: boolean } | undefined;
         if (t) {
@@ -1561,9 +1587,11 @@ export async function applyExternalIdentification(
         }
       }
       // Registret får bara katalogbilder (steg A). En annonsbild (M) är det som fanns att få för en utgången modell, men den ska inte bli modellens bild åt nästa säljare när en katalogbild kan hittas.
-      await registreraMedUnderlag(jobId, answer, saknar.filter((c) => c.imageUrl && c.imageSource && traffar.get(c.model)?.steg === "A" && kanRegistreras(c))).catch(() => undefined);
+      await registreraMedUnderlag(jobId, answer, saknar.filter((c) => c.imageUrl && c.imageSource && traffar.get(c.model)?.steg === "A" && kanRegistreras(c)), true).catch(() => undefined);
       const per = (steg: string) => saknar.filter((c) => traffar.get(c.model)?.steg === steg).map((c) => c.model).join(", ") || "ingen";
       console.info(`[bild] ${jobId.slice(0, 8)} steg L: produktsida (A) åt ${per("A")}; annons (M) åt ${per("M")}`);
+      // De som inte hann inom taket är inte förlorade: deras sida läses färdigt i bakgrunden och bilden skrivs in på kortet när den är klar (bindaSenaLankbilder).
+      void bindaSenaLankbilder(jobId, refs, lankar, new Set(traffar.keys()));
     }
   }
   // Sidans rubrik har sista ordet om storleken: säger den ett annat mått än kortets är den inte kortets källa.
@@ -1596,6 +1624,13 @@ ${answer.slice(0, 6000)}`, sources };
     `[identify] ${jobId.slice(0, 8)} extern identifiering: ${candidates.map((c) => `${c.model}${c.undertyp ? `[${c.undertyp}]` : ""}(${c.confidence})${c.imageUrl ? "*" : ""}`).join(", ")} länkar=${cleanLinks.length} ≈$${structured.costUsd.toFixed(4)} (* = bild ur registret)`,
   );
   attachCandidateImages(jobId, candidates, sources, true);
+  // PRISET REDAN NU: kortet säljaren troligast väljer får sin prisfråga startad medan hen läser korten. Väljer hen något annat startar finalizeWithModel den frågan då (och det här var en onödig sökning,
+  // som ändå sparas i prisminnet). Ingen väntan: korten är redan klara.
+  void (async () => {
+    const topp = candidates.find((c) => c.confidence === "strong") ?? candidates.find((c) => c.confidence === "likely") ?? candidates[0];
+    if (!topp) return;
+    forvarmaPris({ brand: topp.brand, model: topp.model }, topp.productType ?? null, await omslagBase64(jobDir(jobId), fresh.images ?? fresh.result?.images ?? [], null));
+  })().catch(() => undefined);
   return {
     ok: true,
     candidates: candidates.length,
@@ -1609,6 +1644,98 @@ function adressPassarMattet(url: string, model: string): boolean {
   const matt = cmTal(delaStorlek(model).storlek.join(" "));
   if (matt.length === 0) return true;
   return matt.every((n) => new RegExp(`(?:o|ø|%C3%B8|-)${n}(?:-?cm)?(?![0-9])`, "i").test(url));
+}
+
+/** Jobb vars sena produktsidor ännu inte skrivits in (se bindaSenaLankbilder): slutskedet i applyExternalImages väntar på dem innan det frågar Gemini med webbsök (≈0,3 kr per modell). */
+const senaLankbilder = new Map<string, Promise<void>>();
+const SEN_MS = (): number => Number(process.env.LOOPA_REFERENS_SEN_MS ?? 45_000) || 45_000;
+const SEN_VANTA_MS = (): number => Number(process.env.LOOPA_REFERENS_SEN_VANTA_MS ?? 20_000) || 20_000;
+
+async function vantaHogst<T>(p: Promise<T>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([p.then(() => undefined), new Promise<void>((ok) => { timer = setTimeout(ok, ms); })]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * STEG L:S SENA SVAR (2026-12-17, Bolia Zyl). Korten sparas när steg L:s tak (4 s, 10 s för sidor med variantpanel) gått ut. Ett långsamt bildval hos Gemini (mätt: 14,7 s) gjorde att fyra produktsidor
+ * som BLEV klara några sekunder senare ("A klar" i loggen) kastades, och korten stod utan bild trots att sidorna fanns och hade rätt bild. Sidorna läses redan klart i bakgrunden (resultatet är cachat på
+ * kandidatens värden); här skrivs bilden in på kortet när den kommer, med samma regler som i steget: en bild lånad från en annan storlek får ingen källänk, en bild som redan finns på kortet skrivs aldrig över,
+ * och registret får bara en produktsidas bild åt den modell sidan gäller. Kastar aldrig.
+ */
+export function bindaSenaLankbilder(
+  jobId: string,
+  refs: RefKandidat[],
+  lankar: string[],
+  klara: ReadonlySet<string>,
+  deps: { los: (c: RefKandidat, links: string[], jobId: string) => Promise<RefTraff | null>; storlek: (model: string, url: string) => Promise<"samma" | "annan" | "okand" | null> } = { los: losFranLankar, storlek: sidansStorlek },
+): Promise<void> {
+  const kvar = refs.filter((r) => !klara.has(r.model));
+  if (kvar.length === 0) return Promise.resolve();
+  const jobb: Promise<void> = withCostScope({ jobId, stage: "identify" }, async () => {
+    /**
+     * Ett svar skrivs in så fort det kommer, ett i taget (kön): ett långsamt kort väntar inte in de snabba, och appen slutar polla när slutsteget är klart — det som landar efter det syns aldrig.
+     * Regeln för vad ett svar får ersätta (fältprov 2026-12-18: tre produktsidor blev klara EFTER att bildsökningen gett alla fyra kort samma bild, och kasserades):
+     *  – ett kort utan bild får svaret (en annan storleks sida ger bilden utan länk, som i steget);
+     *  – en bild från kortets EGEN produktsida (bild och källa är samma sida) rörs aldrig;
+     *  – varje annan bild (lånad syskonbild, registret, bildsökningen, annons) byts mot en verifierad produktsida (steg A, ej delad) — men bara om sidan inte är en annan storleks,
+     *    så att en bild aldrig byts mot en sämre.
+     */
+    let kö: Promise<void> = Promise.resolve();
+    const skriv = async (model: string, t: RefTraff): Promise<void> => {
+      const fresh = getJobSync(jobId) ?? (await getJob(jobId));
+      const c = fresh?.candidates?.find((x) => x.model === model);
+      if (!fresh || !c) return;
+      const harBild = !!c.imageUrl;
+      const egen = !!c.sourceUrl && c.imageSource === c.sourceUrl;
+      const ownPage = t.steg === "A" && !t.delad;
+      if (harBild && (!ownPage || egen)) return;
+      let eget = false;
+      if (ownPage) {
+        // Sidans rubrik har sista ordet om storleken (som i steget): säger den ett annat mått än kortets är bilden en syskonbild och sidan inte kortets källa.
+        const annan = cmTal(delaStorlek(c.model).storlek.join(" ")).length > 0 && (await deps.storlek(c.model, t.source).catch(() => null)) === "annan";
+        if (annan && harBild) return;
+        eget = !annan;
+        c.imageUrl = t.url;
+        c.imageSource = eget ? t.source : null;
+        c.sourceUrl = eget ? t.source : null;
+      } else {
+        c.imageUrl = t.url;
+        c.imageSource = t.delad ? null : t.source;
+      }
+      const lanade = delaSyskonbilder(fresh.candidates ?? []);
+      await persist(fresh);
+      if (eget && kanRegistreras(c)) {
+        await registreraMedUnderlag(jobId, fresh.identityResearch?.researchText ?? "", [c], true).catch(() => undefined);
+      }
+      console.info(`[bild] ${jobId.slice(0, 8)} steg L (sent, efter att korten visats): ${harBild ? "produktsida ersatte en bild åt" : "produktsida/annons klar åt"} ${c.model}${lanade.length ? `; syskonbild åt ${lanade.join(", ")}` : ""}`);
+    };
+    await Promise.all(
+      kvar.map(async (r) => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let t: RefTraff | null = null;
+        try {
+          const tak = new Promise<null>((ok) => { timer = setTimeout(() => ok(null), SEN_MS()); });
+          t = await Promise.race([deps.los(r, lankar, jobId).catch(() => null), tak]);
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+        if (!t) return;
+        const svar = t;
+        kö = kö.then(() => skriv(r.model, svar)).catch(() => undefined);
+        await kö;
+      }),
+    );
+  })
+    .catch((err) => console.warn(`[bild] ${jobId.slice(0, 8)} steg L (sent) föll — ${err instanceof Error ? err.message : err}`))
+    .finally(() => {
+      if (senaLankbilder.get(jobId) === jobb) senaLankbilder.delete(jobId);
+    });
+  senaLankbilder.set(jobId, jobb);
+  return jobb;
 }
 
 /** Kort som saknar bild får bilden från ett kort för samma modell i en annan STORLEK (samma möbeltyp och utförande), utan källänk. Ger de kort som fick en. */
@@ -1625,7 +1752,7 @@ export function delaSyskonbilder(kort: ModelCandidate[]): string[] {
   return ut;
 }
 
-/** Det kedjan i referensbild.ts behöver veta om en kandidat, med AI-lägets beskrivning av just den modellen ur identifieringssvaret. */
+/** Det kedjan i referensbild.ts behöver veta om en kandidat. */
 const tillRefKandidat = (c: ModelCandidate, svar: string, alla: ModelCandidate[]): RefKandidat => ({
   brand: c.brand,
   model: c.model,
@@ -1642,10 +1769,10 @@ const tillRefKandidat = (c: ModelCandidate, svar: string, alla: ModelCandidate[]
  * Skriver bilderna till registret, men bara de som valts MED underlag: AI-lägets beskrivning av modellen eller säljarens foto. En bild som valts utan någotdera (omslag och beskrivning saknades) är
  * en gissning på namnet, och registret delas av alla säljare. Se registerTyp för nyckeln (egen namnrymd "g:", med undertyp, utförande och modellens generation).
  */
-async function registreraMedUnderlag(jobId: string, svar: string, kandidater: ModelCandidate[]): Promise<void> {
+async function registreraMedUnderlag(jobId: string, svar: string, kandidater: ModelCandidate[], medKalla = false): Promise<void> {
   const harFoto = !!(await saljarbild(jobId).catch(() => null));
   const med = kandidater.filter((c) => c.imageUrl && (harFoto || !!beskrivningUr(svar, c.model).beskrivning));
-  if (med.length) await registreraKandidatbilder(med.map((c) => ({ brand: c.brand, model: c.model, typ: registerTyp(c, svar), url: c.imageUrl! })));
+  if (med.length) await registreraKandidatbilder(med.map((c) => ({ brand: c.brand, model: c.model, typ: registerTyp(c, svar), url: c.imageUrl!, ...(medKalla ? { kalla: c.sourceUrl ?? null } : {}) })));
 }
 /** Får kandidatens bild skrivas in i registret? Bara när kategorin är känd: en bild som inte kunde kontrolleras mot en kategori ska inte leva kvar som "godkänd" åt nästa säljare (nyckeln "g:" delades av alla kategorier). */
 const kanRegistreras = (c: ModelCandidate): boolean => !!(c.undertyp ?? typfamilj(c.productType));
@@ -1784,19 +1911,32 @@ async function applyExternalImagesInner(
       const fam = typfamilj(c.productType);
       const undertyp = c.undertyp ?? null;
       const syskon = langreSyskon(c.model, job.candidates!.map((x) => x.model));
-      const rows = pickReferenceRows(group.rows, c.model, brand, c.productType ?? null, undertyp, c.utforande ?? null, syskon);
+      // STORLEKEN (2026-12-18): en rad vars titel säger ett ANNAT mått än kortets ("Zyl Puff Ø90 cm" för kortet Ø70) är en annan storleks bild och får inte bli kortets. Samma regel som för produktsidorna (lankbilder.ts).
+      const storlekRader = (group.rows as Array<{ alt?: string; page?: string }>).filter((r) => storlekPaSidan(c.model, [r.alt ?? ""]) !== "annan");
+      const rows = pickReferenceRows(storlekRader, c.model, brand, c.productType ?? null, undertyp, c.utforande ?? null, syskon);
       // KEDJAN, STEG C: rader med sajt och sida (SerpApi). Reglerna ovan har redan gallrat (märket i titel/adress, ingen prisjämförare); här väljer ETT jämförande anrop den bästa bland högst fem, eller ingen.
       // Andrahandsannonser ingår inte: deras foton är sällan ett bra referensfoto, och B tar de modeller som blir utan. Rader utan sajtuppgift (skalets) går den gamla vägen nedan.
       const harSajt = (group.rows as Array<{ source?: unknown; page?: unknown }> | undefined)?.some((r) => typeof r?.page === "string" || typeof r?.source === "string") === true;
       if (referensKedjaPa() && harSajt) {
-        const rad = new Map((group.rows as Array<{ src: string; alt?: string; source?: string; page?: string }>).map((r) => [r.src, r]));
+        const rad = new Map((group.rows as Array<{ src: string; alt?: string; source?: string; page?: string; original?: string }>).map((r) => [r.src, r]));
         // Upp till valMax() (förval 8) bilder efter att dubbletter tagits bort: samma Instagram-bild tre gånger hade tagit tre av fem platser, och rätt PREBEN-bild låg på plats nio (2026-11-12).
         const tillVal = unikaKallor(rows.filter((r) => !r.marketplace), (r) => ({ sida: rad.get(r.src)?.page, titel: rad.get(r.src)?.alt, kalla: rad.get(r.src)?.source })).slice(0, valMax());
         console.info(`[bild] ${jobId.slice(0, 8)} ${c.model}: steg C — ${(group.rows as unknown[]).length} träffar, ${rows.length} klarade reglerna, ${tillVal.length} går till valet (andrahandsannonser undantagna)`);
-        const vinnare = await valjBland(
-          valjCtx(tillRefKandidat(c, svarText, job.candidates!), { jobId }),
-          tillVal.map((r) => ({ src: r.src, titel: rad.get(r.src)?.alt ?? "", kalla: rad.get(r.src)?.source, referer: null, bevis: [rad.get(r.src)?.page] })),
-        ).catch(() => null);
+        // ORIGINALET FÖRST (2026-12-18, Bolia Zyl): Googles miniatyr av en genomskinlig PNG (Bolias packshots) har svart bakgrund, och vit-kontrollen fällde alla fem (0 % vit) fast originalet är frilagt mot vitt.
+        // Originalet läggs på vitt i lokalKandidatbild. Faller originalen (blockerad bildlänk) prövas miniatyrerna som förut, så att ingen rad blir sämre än den var.
+        const ctxC = valjCtx(tillRefKandidat(c, svarText, job.candidates!), { jobId });
+        // Originalet tas som en butiks produktbild (vit: true): mot vitt eller genomskinligt, trimmat och utfyllt till kortets 4:3. Tätt beskurna packshots (Bolia, puffen når kanterna) fälldes annars av ramkontrollen (47 % vit),
+        // fast de visar möbeln mot vitt; miljöbilder faller på samma kontroll som förut. Miniatyren (reserven) går den gamla vägen.
+        const bredC = fam === "soffa" || fam === "bord" || fam === "sang";
+        const kallorC = (anvandOriginal: boolean) =>
+          tillVal.map((r) => {
+            // Många originaladresser i Googles index börjar med http:// (Squarespace-CDN: Ire Möbel). lokalVitProduktbild hämtar bara https, så de föll och kortet fick Googles 225 px-miniatyr (Altero B 2,5-sits, 2026-12-18)
+            // fast originalet är 1000x1000 mot vitt. Samma adress över https svarar hos dessa sajter; svarar den inte faller raden som förut, och miniatyren är reserv.
+            const original = anvandOriginal ? rad.get(r.src)?.original?.replace(/^http:\/\//i, "https://") : undefined;
+            return { src: original || r.src, titel: rad.get(r.src)?.alt ?? "", kalla: rad.get(r.src)?.source, referer: null, bevis: [rad.get(r.src)?.page], ...(original ? { vit: true, bred: bredC } : {}) };
+          });
+        let vinnare = await valjBland(ctxC, kallorC(true)).catch(() => null);
+        if (!vinnare && tillVal.some((r) => rad.get(r.src)?.original && rad.get(r.src)?.original !== r.src)) vinnare = await valjBland(ctxC, kallorC(false)).catch(() => null);
         return { model: c.model, url: vinnare?.lokal ?? null };
       }
       // Varje rad hämtas och bedöms PARALLELLT, med ALLA kontroller i ett anrop (typ, katalogfoto, undertyp): bilden är kortets enda bevis för vilken möbel modellen är.
@@ -1829,7 +1969,18 @@ async function applyExternalImagesInner(
   // KEDJAN, STEG B (SIST): appens slutliga lista är inne (`final`) och några modeller saknar fortfarande bild. Bara dem frågar vi Gemini med webbsök om (≈0,3 kr per modell, sökavgiften dominerar, därför sist).
   // Också när appens bildsökning föll och den skickade en tom lista: då saknar alla bild och B är det som återstår. C:s bilder sparas först, så att ett fel i B aldrig tar dem. Registret får B:s bilder som de andras.
   if (opts.final && referensKedjaPa()) {
-    const alla = fresh.candidates;
+    // De produktsidor steg L inte hann med läses färdigt i bakgrunden: väntar vi in dem får korten sin riktiga bild, och B (≈0,3 kr per modell) frågas bara om dem som fortfarande saknar en.
+    const sen = senaLankbilder.get(jobId);
+    if (sen) {
+      await vantaHogst(sen, SEN_VANTA_MS());
+      fresh = getJobSync(jobId) ?? (await getJob(jobId)) ?? fresh;
+      for (const c of fresh.candidates ?? []) {
+        if (!c.imageUrl) continue;
+        const i = none.indexOf(c.model);
+        if (i >= 0) none.splice(i, 1);
+      }
+    }
+    const alla = fresh.candidates!;
     const lanade = delaSyskonbilder(alla);
     for (const m of lanade) {
       const i = none.indexOf(m);
@@ -1837,7 +1988,8 @@ async function applyExternalImagesInner(
     }
     if (lanade.length) await persist(fresh);
     const saknas = alla.filter((c) => !c.imageUrl);
-    if (saknas.length > 0) {
+    // STEG B (Gemini med webbsök, ca 0,3 kr per modell) är AV som förval sedan 2026-12-18: i loggarna gav den en bild i 1 av ca 17 körningar och noll sedan steg A fanns. LOOPA_STEG_B=1 sätter på den igen.
+    if (saknas.length > 0 && process.env.LOOPA_STEG_B === "1") {
       if (set.length) await persist(fresh);
       const viaB = await losFranSokningar(jobId, saknas.map((c) => tillRefKandidat(c, svarText, alla))).catch(() => new Map<string, { url: string; source: string }>());
       fresh = getJobSync(jobId) ?? (await getJob(jobId)) ?? fresh;

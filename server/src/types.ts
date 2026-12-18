@@ -183,6 +183,8 @@ export interface ModelCandidate {
   /** Säger AI-lägets svar att modellen är utgången (true), aktuell (false) eller inget (null)? Visas när ingen bild finns (forslag.ts). */
   discontinued?: boolean | null;
   confidence: "strong" | "likely" | "possible";
+  /** Procenttalet AI-läget själv anger för förslaget (0–100). Saknas när svaret inte anger någon; webben visar då en uppskattning ur `confidence`, märkt som uppskattad. */
+  confidencePct?: number | null;
   /** Kort text som skiljer kandidaterna åt, t.ex. "hög rygg, teakstomme". */
   distinguishingDetail: string | null;
   /**
@@ -305,6 +307,20 @@ export interface PriceEstimate {
   unavailableReason: string | null;
   requestedAt: string;
   latencyMs: number;
+  /**
+   * Vem som satte talen: "ai" = Googles AI-läge via SerpApi (förvalet sedan 2026-12-16), "engine" = den
+   * gamla prismotorn. Osatt på jobb som prissattes innan fältet fanns — de läses som "engine".
+   */
+  method?: "ai" | "engine";
+  /** Nypriset AI-läget hittade, när det hittade ett. Bara method "ai". */
+  newPrice?: number | null;
+  /** Källorna AI-läget stödde sig på. Bara method "ai"; `matchCount` är hur många de är. */
+  sources?: Array<{ title: string; url: string | null; source: string | null }>;
+  /**
+   * Vad priset vilar på när det INTE är det vanliga (annonser för just den här modellen): "nodfraga" = AI-läget uppskattade utan att hitta modellen, "kategori" = ett grovt pris för möbeltypen
+   * (serpapi/kategoripris.ts) eftersom AI-läget inte gav något alls. Osatt = det vanliga. Båda är confidence "low" och säljaren får veta att det är en grov uppskattning.
+   */
+  basis?: "nodfraga" | "kategori";
 }
 
 /** En egenskap generatorn hittat och kunnat belägga — mått, material, färg, årsmodell. */

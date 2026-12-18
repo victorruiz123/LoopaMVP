@@ -197,7 +197,7 @@ export function lankarUrSida(html: string, svar: string): string[] {
 }
 
 /** Rådata ur Googles bildsök i samma form som skalets IMAGE_ROWS_JS: miniatyrens adress, sidans titel, storlek. Servern väljer och kontrollerar (externalImages.ts). */
-export function imageRows(resp: Json): Array<{ src: string; alt: string; w: number; h: number; source?: string; page?: string }> {
+export function imageRows(resp: Json): Array<{ src: string; alt: string; w: number; h: number; source?: string; page?: string; original?: string }> {
   const rows = Array.isArray(resp?.images_results) ? (resp.images_results as Json[]) : [];
   return rows
     .map((r) => ({
@@ -209,8 +209,11 @@ export function imageRows(resp: Json): Array<{ src: string; alt: string; w: numb
       // PriceRunner NORDVIKEN 2026-11-07 hade rätt titel men fel möbel på bilden, och 29 av 40 träffar kom från IKEA självt.
       source: str(r?.source).trim() || undefined,
       page: str(r?.link).trim() || undefined,
+      // Originalbilden (Googles miniatyr av en genomskinlig PNG blir svart; originalet läggs på vitt av oss). Bara när den är en egen http(s)-adress.
+      original: /^https?:\/\//i.test(str(r?.original).trim()) && str(r?.original).trim() !== (str(r?.thumbnail) || str(r?.original)) ? str(r?.original).trim() : undefined,
     }))
     // Skalet tar miniatyrer som är minst 90 px åt båda håll och har en http(s)-adress; bilder utan storlek behålls (servern prövar sedan).
     .filter((r) => /^https?:\/\//i.test(r.src) && (r.w === 0 || r.w >= 90) && (r.h === 0 || r.h >= 90))
     .slice(0, 40);
 }
+

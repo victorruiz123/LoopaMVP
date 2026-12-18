@@ -124,6 +124,14 @@ export interface PriceEstimate {
   stolAntal?: number | null;
   /** Priset för en enda stol, innan bunten räknades. Visas bredvid buntpriset så talet går att läsa. */
   styckPris?: number | null;
+  /** Vem som satte talen: "ai" = Googles AI-läge (förvalet sedan 2026-12-16), "engine" = den gamla prismotorn. Osatt på äldre jobb = "engine". */
+  method?: "ai" | "engine";
+  /** Nypriset AI-läget hittade, när det hittade ett. Bara method "ai". */
+  newPrice?: number | null;
+  /** Källorna AI-läget stödde sig på. Bara method "ai"; `matchCount` är hur många de är. */
+  sources?: Array<{ title: string; url: string | null; source: string | null }>;
+  /** Vad priset vilar på när det inte är annonser för just modellen: "nodfraga" = en uppskattning utan träff på modellen, "kategori" = ett grovt pris för möbeltypen. Osatt = det vanliga. */
+  basis?: "nodfraga" | "kategori";
 }
 
 /** En egenskap generatorn hittat och kunnat belägga — mått, material, färg, årsmodell. */
@@ -251,6 +259,8 @@ export interface ModelCandidate {
   variant: string | null;
   productType: string | null;
   confidence: "strong" | "likely" | "possible";
+  /** Procenttalet AI-läget själv anger för förslaget (0–100). Saknas när svaret inte anger någon: då visas en uppskattning ur `confidence`, märkt som uppskattad. */
+  confidencePct?: number | null;
   /** Kort text som skiljer kandidaterna åt, t.ex. "hög rygg, teakstomme". */
   distinguishingDetail: string | null;
   /**
@@ -772,6 +782,8 @@ export interface ConditionJob {
   identityError?: string | null;
   /** Bildsökningen för modellkorten (SerpApi-flödet) är på väg: ett kort utan bild är då inte "ingen bild" än, och väljarskärmen väntar vidare. */
   externalImagesPending?: boolean;
+  /** Serverns uppgifter (identify, specs, price, condition …) och var de står. `specs` kör medan annonsen byggs, och byggs om efter ett byte av modell. */
+  tasks?: Partial<Record<string, { status: string }>>;
   /** Grundat underlag från identifieringen, återanvänt av specifikationssteget. */
   identityResearch?: { researchText: string; sources: Array<{ title: string; url: string; qualityTier?: 1 | 2 | 3 }> } | null;
   /** När nuvarande fas började — för fasloggningen. */

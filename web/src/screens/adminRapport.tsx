@@ -203,6 +203,7 @@ export const STEG_NAMN: Record<string, string> = {
   starting: "uppladdning",
   identify: "välj modell",
   specs: "detaljer",
+  review: "granskning",
   price: "pris",
   analysis: "besiktning",
   result: "skickrapport",

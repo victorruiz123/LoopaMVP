@@ -42,7 +42,15 @@ const serviceOwner = () => process.env.CONDITION_SERVICE_OWNER ?? "service";
  * Kakan sätts av /api/session mot ett giltigt Supabase-token, är HttpOnly och signerad, och godtas
  * BARA för GET. En kaka som fick utföra skrivningar hade varit en CSRF-väg in i flödet.
  */
-const COOKIE_NAME = "loopa_media";
+/**
+ * Kakor delas mellan PORTAR på samma värd. Kör man två Loopa-servrar på localhost (t.ex. 5190 och 5192) skriver den som lästes in sist över
+ * den andras bildkaka med en kaka signerad med SIN nyckel — och den första serverns bilder svarar 401, "svarta" skadebilder. Därför går namnet
+ * att sätta per server (MEDIA_COOKIE_NAME). Standard är oförändrat, och det är det som gäller i drift (en server per värd).
+ */
+const cookieName = (): string => {
+  const n = (process.env.MEDIA_COOKIE_NAME ?? "").trim();
+  return /^[A-Za-z0-9_-]{1,40}$/.test(n) ? n : "loopa_media";
+};
 const COOKIE_TTL_MS = 24 * 60 * 60 * 1000;
 const COOKIE_PATH = "/api/jobs";
 
@@ -97,7 +105,7 @@ export function issueMediaCookie(userId: string, secure: boolean, isAdmin = fals
   const payload = `${userId}.${expires}.${isAdmin ? "a" : "u"}`;
   const value = `${payload}.${sign(payload)}`;
   return [
-    `${COOKIE_NAME}=${value}`,
+    `${cookieName()}=${value}`,
     `Path=${COOKIE_PATH}`,
     `Max-Age=${Math.floor(COOKIE_TTL_MS / 1000)}`,
     "HttpOnly",
@@ -107,7 +115,7 @@ export function issueMediaCookie(userId: string, secure: boolean, isAdmin = fals
 }
 
 export function clearMediaCookie(): string {
-  return `${COOKIE_NAME}=; Path=${COOKIE_PATH}; Max-Age=0; HttpOnly; SameSite=Lax`;
+  return `${cookieName()}=; Path=${COOKIE_PATH}; Max-Age=0; HttpOnly; SameSite=Lax`;
 }
 
 function readCookie(req: IncomingMessage): string | null {
@@ -115,7 +123,7 @@ function readCookie(req: IncomingMessage): string | null {
   if (!raw) return null;
   for (const part of raw.split(";")) {
     const [name, ...rest] = part.trim().split("=");
-    if (name === COOKIE_NAME) return rest.join("=") || null;
+    if (name === cookieName()) return rest.join("=") || null;
   }
   return null;
 }

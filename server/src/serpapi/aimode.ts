@@ -14,6 +14,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { SerpApiError, http, serpApiSearch, withoutKey, type SerpApiJson, type SerpApiParams } from "./client.js";
+import { serperBilder, serperKey } from "./serper.js";
 import { PROMPT, SPEC_PROMPT, countProposals, proposalNames, undertypUr } from "./prompts.js";
 import { typfamilj } from "../candidateType.js";
 import { utforandeForKandidat } from "../variantgrind.js";
@@ -24,7 +25,7 @@ import { medMarknadslank } from "./lankfraga.js";
 import { forberedGoogleBilder, forvarmGoogleBilder } from "./bildrader.js";
 import { lankarForModell, lankarUrSvaret, losLankbilder, rensaLankar } from "../lankbilder.js";
 import { forslagskallor, type Forslagskalla } from "../forslagskallor.js";
-import { typFranBytes } from "../candidateType.js";
+import { typFranBytes, undertypFranTyp } from "../candidateType.js";
 import type { Undertyp } from "../candidateType.js";
 import { NO_ANSWER, answerText, collectLinks, imageRows, lankarUrSida, referenceSection } from "./render.js";
 import {
@@ -237,30 +238,56 @@ export interface ImageQuery {
 const imgKey = (brand: string, q: ImageQuery): string =>
   [brand, basnamn(q.model), q.utforande ?? "", q.undertyp || q.productType || "", q.retry ? "retry" : ""].join("|").toLowerCase().replace(/[^\p{L}\p{N}|]+/gu, "");
 
-/** EN modells bildsökning. Frågan är skalets: märke, modell, undertyp eller typ, och vid andra försöket "produktbild". Faller sökningen lämnas modellen utan rader, som skalet gör vid captcha. */
-async function searchOne(s: Session, brand: string, q: ImageQuery): Promise<ImageRowsGroup> {
-  // Kedjan (referensbild.ts): "produktbild framifrån" i frågan ger katalogliknande träffar (din observation 2026-11-09; mätt på 10 modeller var förstabilden ändå fel typ/märke/begagnat i 7, därför väljer reglerna
-  // och det jämförande valet och inte förstabilden). Utan kedjan gäller skalets fråga: bara vid andra försöket "produktbild".
-  // Sorten läggs inte till en gång till när namnet redan säger den ("Zyl Puff puff").
-  const sort = q.undertyp || q.productType || "";
-  const sorten = sort && basnamn(q.model).toLowerCase().includes(sort.toLowerCase()) ? "" : sort;
-  const text = [brand, basnamn(q.model), q.utforande ?? "", sorten, referensKedjaPa() ? "produktbild framifrån" : q.retry ? "produktbild" : ""].join(" ").replace(/\s+/g, " ").trim();
+type BildRader = ReturnType<typeof imageRows>;
+
+/**
+ * BILDSÖKNINGEN ÄR BARA GOOGLE (2026-12-18, på säljarens krav): Bing är borttaget. Bings träffar (sajter utan koppling till tillverkaren, 3D-modellsajter, andra möbler) gav fel bilder, och reserven tog över redan efter 20 s
+ * när SerpApi var långsamt. Nu väntas Googles svar ut (högst 60 s, googleBildSok). Ger Google inga rader blir kortet tomt med länk: ingen bild hellre än fel bild.
+ */
+/** Googles bildsök. Kastar aldrig: faller den lämnas en tom lista (som skalet gör vid captcha). */
+async function googleBildSok(s: Session, q: ImageQuery, text: string): Promise<BildRader> {
   const params: SerpApiParams = { engine: "google_images", q: text, hl: "sv", gl: "se", location: LOCATION() };
   const t0 = Date.now();
   try {
     if (s.imageCalls >= MAX_IMAGE_CALLS_PER_SESSION) throw new SerpApiError(`Taket för bildsökningar per samtal (${MAX_IMAGE_CALLS_PER_SESSION}) är nått.`);
-    chargeSearch();
     s.imageCalls += 1;
+    // Serper först när nyckeln finns (1 s mot SerpApis 10–85 s, mätt 2026-12-18). Faller den eller ger inga rader tar SerpApi över som reserv.
+    if (serperKey()) {
+      try {
+        const sr = await serperBilder(text, { timeoutMs: 20_000 });
+        const srRows = imageRows(sr);
+        if (srRows.length) {
+          saveCall(s, `bildsok-serper-${q.model}${q.retry ? "-retry" : ""}`, { engine: "serper_images", q: text }, { rows: srRows.length, images_results: (sr.images_results ?? []).slice(0, 40) });
+          log(`bildsök (Serper) "${text}": ${srRows.length} miniatyrer på ${Date.now() - t0} ms`);
+          return srRows;
+        }
+        log(`bildsök (Serper) "${text}": inga rader, provar SerpApi`);
+      } catch (err) {
+        log(`bildsök (Serper) "${text}" föll, provar SerpApi:`, String(err instanceof Error ? err.message : err).slice(0, 100));
+      }
+    }
+    chargeSearch();
     const resp = await serpApiSearch(params, { timeoutMs: 60_000 });
     const rows = imageRows(resp);
     saveCall(s, `bildsok-${q.model}${q.retry ? "-retry" : ""}`, params, { search_metadata: resp.search_metadata, rows: rows.length, images_results: (resp.images_results ?? []).slice(0, 40) });
     log(`bildsök "${text}": ${rows.length} miniatyrer på ${Date.now() - t0} ms`);
-    return { model: q.model, rows };
+    return rows;
   } catch (err) {
     log(`bildsök "${text}" föll:`, String(err instanceof Error ? err.message : err).slice(0, 100));
     saveCall(s, `bildsok-${q.model}-fel`, params, null, String(err instanceof Error ? err.message : err));
-    return { model: q.model, rows: [] };
+    return [];
   }
+}
+
+/** EN modells bildsökning. Frågan är skalets: märke, modell, undertyp eller typ, och vid andra försöket "produktbild". Faller sökningen lämnas modellen utan rader, som skalet gör vid captcha. Bara Google, se ovan. */
+async function searchOne(s: Session, brand: string, q: ImageQuery): Promise<ImageRowsGroup> {
+  // Kedjan (referensbild.ts): "produktbild framifrån" i frågan ger katalogliknande träffar (din observation 2026-11-09; mätt på 10 modeller var förstabilden ändå fel typ/märke/begagnat i 7, därför väljer reglerna
+  // och det jämförande valet och inte förstabilden). Utan kedjan gäller skalets fråga: bara vid andra försöket "produktbild".
+  // Sorten läggs inte till en gång till när namnet redan säger den ("Zyl Puff puff").
+  const sort = q.undertyp && q.productType && undertypFranTyp(q.productType) === q.undertyp ? q.productType : q.undertyp || q.productType || "";
+  const sorten = sort && basnamn(q.model).toLowerCase().includes(sort.toLowerCase()) ? "" : sort;
+  const text = [brand, basnamn(q.model), q.utforande ?? "", sorten, referensKedjaPa() ? "produktbild framifrån" : q.retry ? "produktbild" : ""].join(" ").replace(/\s+/g, " ").trim();
+  return { model: q.model, rows: await googleBildSok(s, q, text) };
 }
 
 function searchCached(s: Session, brand: string, q: ImageQuery): Promise<ImageRowsGroup> {
@@ -294,13 +321,40 @@ export function arEttOrdsNamn(answer: string, name: string): boolean {
  */
 function prefetchImages(s: Session, brand: string, furnitureType: string | null, answer: string, lankar: string[], kallor: Forslagskalla[] = []): void {
   const namn = proposalNames(answer, brand);
-  for (const name of namn) {
-    if (!arEttOrdsNamn(answer, name)) continue;
+  // ALLA förslag startar sin bildsökning i samma ögonblick som AI-svaret finns (2026-12-16, säljarens krav: bilderna ska hämtas i bakgrunden medan säljaren fortfarande fotograferar). Förut hoppades varje namn
+  // som såg ut som mer än ett ord över ("Valen Pre-made Xl"), och de sökningarna startade först efter jobbet, översättningen och kortsparandet — över en minut senare. Namnet byggs i stället ut till hela rubriken
+  // (utvidgaNamn), så att sökningen får samma nyckel (imgKey) som kortets egen och findImages sedan hittar den färdig.
+  const sedda = new Set<string>();
+  for (const kort of namn) {
+    const name = utvidgaNamn(answer, kort);
+    if (sedda.has(name.toLowerCase())) continue;
+    sedda.add(name.toLowerCase());
     const utforande = typfamilj(furnitureType) === "soffa" ? utforandeForKandidat(answer, name, namn) : null;
     const q: ImageQuery = { model: name, productType: furnitureType || null, undertyp: undertypUr(answer, name), utforande };
-    void sokOmGratisInteRacker(s, brand, q, lankar, kallor.filter((k) => k.rubrik.toLowerCase().includes(name.toLowerCase())).flatMap((k) => k.lankar));
+    void sokOmGratisInteRacker(s, brand, q, lankar, kallor.filter((k) => k.rubrik.toLowerCase().includes(kort.toLowerCase())).flatMap((k) => k.lankar));
   }
 }
+
+/**
+ * Hela namnet ur rubriken. Namnläsningen (proposalNames) tar bara FÖRSTA ordet ("Valen" för "Valen Pre-made Xl"); fortsätter namnet med ett ord med stor bokstav som inte är en möbeltyp byggs det ut med det, högst tre ord.
+ * Ren funktion.
+ */
+export function utvidgaNamn(answer: string, name: string): string {
+  let namn = name;
+  for (let i = 0; i < 3; i++) {
+    const esc = namn.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const m = new RegExp(`(?<![\\p{L}\\p{N}])${esc}[ \\t]+(\\p{Lu}[\\p{L}\\p{N}-]*)`, "u").exec(String(answer));
+    // Inte en möbeltyp ("Fåtölj"), inte ett mått ("Ø70", ur Ø70 cm) och inte en etikett i svarets rad ("Aktuell", "Status"): de är inte en del av namnet.
+    if (!m || TYPORD.test(m[1]) || STORLEKSORD.test(m[1]) || ETIKETTSORD.test(m[1])) break;
+    namn = `${namn} ${m[1]}`;
+  }
+  return namn;
+}
+const STORLEKSORD = /^[Øø]\d/;
+const ETIKETTSORD = /^(?:aktuell\S*|utgången|utgånget|status\S*|säkerhet\S*|sannolikhet\S*|stark|trolig|möjlig|hög|medel|låg|modell|variant|färg|pris|nypris|länk\S*|källa|beskrivning\S*|material|mått|likhet\S*|skillnad\S*)$/iu;
+
+/** Bara för test (finns kvar så att testerna inte behöver ändras): ingen motor att nollställa sedan Bing togs bort. */
+export function resetBildmotorForTests(): void {}
 
 /** Så länge får den gratis bilden ur svarets egna länkar på sig innan en betald bildsökning startar. */
 const GRATIS_MS = () => Number(process.env.LOOPA_GRATISBILD_MS ?? 4_000) || 0;

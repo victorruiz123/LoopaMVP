@@ -4,6 +4,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
 import { DATA_DIR } from "./jobStore.js";
+import { vitBakgrund, vitBakgrundKravs } from "./vitBakgrund.js";
 
 /**
  * Modellväljarens miniatyrer, hämtade EN gång och sedan våra egna.
@@ -167,6 +168,81 @@ export async function lokalOriginalbild(url: string, referer: string | null = nu
   return await arbete;
 }
 
+/**
+ * En PRODUKTBILD ur butikens egen variantlista (sidlasare.ts): en 3D-bild med genomskinlig bakgrund där möbeln bara upptar en bråkdel av bilden (Sweef: 1366×1708, soffan 1076×339 px mitt i). Läggs på vitt, de tomma
+ * kanterna trimmas bort, och möbeln fylls ut till kortets 4:3 med en liten marginal — annars blir soffan en liten rand i mitten av kortet. Samma storleks- och bannerkrav som övriga bilder; null när bilden inte duger.
+ */
+export async function lokalProduktbild(url: string, referer: string | null = null): Promise<string | null> {
+  if (!/^https:\/\//i.test(url)) return null;
+  const namn = filnamn(`produkt:${url}`);
+  const abs = path.join(kandidatbilderDir(), namn);
+  if (existsSync(abs) && (await miniatyrDuger(abs))) return `${URL_PREFIX}/${namn}`;
+  const pagaende = pagar.get(namn);
+  if (pagaende) return await pagaende;
+  const arbete = hamta(url, referer, abs, namn, sparaProduktbild).finally(() => pagar.delete(namn));
+  pagar.set(namn, arbete);
+  return await arbete;
+}
+
+/**
+ * En produktbild ur en butiks sida (strukturerade data eller galleri) som STÅR MOT VIT BAKGRUND (2026-12-17). Vitkontrollen görs på ORIGINALET, före allt annat: en bild som inte är vit når aldrig vidare. Därefter trimmas den
+ * vita marginalen och möbeln fylls ut till kortets 4:3 (som sparaProduktbild gör för 3D-bilderna). Det ger två saker som originalvägen inte gav: en soffa som fyller kortet i stället för att vara en liten rand i mitten av en
+ * 2656×4000 stor bild (Jotex, Ellos), och en bred packshot (Mio Saturday, 2,6:1) som inte faller på bannerspärren.
+ * Bannerspärren gäller MÖBELN efter trimningen, inte originalets vita marginal: `bred` (soffa, bord, säng) tillåter 3,5:1, övriga 1,75:1 (en stol är inte bredare). En vit banner med en logga eller text i mitten har
+ * ett brett innehåll och faller på det.
+ */
+const VIT_MAX_BREDD_MOT_HOJD_BRED = 3.5;
+export async function lokalVitProduktbild(url: string, referer: string | null = null, bred = false): Promise<string | null> {
+  if (!/^https:\/\//i.test(url)) return null;
+  const namn = filnamn(`${bred ? "vit" : "vits"}:${url}`);
+  const abs = path.join(kandidatbilderDir(), namn);
+  if (existsSync(abs) && (await miniatyrDuger(abs))) return `${URL_PREFIX}/${namn}`;
+  const pagaende = pagar.get(namn);
+  if (pagaende) return await pagaende;
+  const arbete = hamta(url, referer, abs, namn, (ra, a, n) => sparaVitProduktbild(ra, a, n, bred ? VIT_MAX_BREDD_MOT_HOJD_BRED : MAX_BREDD_MOT_HOJD)).finally(() => pagar.delete(namn));
+  pagar.set(namn, arbete);
+  return await arbete;
+}
+
+async function sparaVitProduktbild(ra: Buffer, abs: string, namn: string, maxForhallande: number): Promise<string | null> {
+  if (ra.length === 0 || ra.length > MAX_BYTES) return null;
+  const matt = await sharp(ra).metadata();
+  if (Math.max(matt.width ?? 0, matt.height ?? 0) < MIN_SIDA_PX) return null;
+  // Först en rimlig storlek: en 2656×4000-bild (Jotex, Ellos) tog sex sekunder att kontrollera och trimma i full upplösning, och kortet visas i 640 px. JPEG avkodas redan förminskad.
+  const liten = await sharp(ra).resize(1600, 1600, { fit: "inside", withoutEnlargement: true }).toBuffer();
+  // Originalet ska stå mot vitt. Trimning och utfyllnad till 4:3 gör annars vilken bild som helst "vit i kanten".
+  if (!(await vitBakgrund(liten)).vit) return null;
+  // Möbeln fyller 88 % av kortet: marginalen (6 %) ligger utanför ramen som vitkontrollen mäter (4 %), så miniatyren klarar samma kontroll som originalet.
+  return await sparaProduktbild(liten, abs, namn, maxForhallande, 0.88);
+}
+
+async function sparaProduktbild(ra: Buffer, abs: string, namn: string, maxForhallande?: number, fyllning = 0.94): Promise<string | null> {
+  if (ra.length === 0 || ra.length > MAX_BYTES) return null;
+  const matt = await sharp(ra).metadata();
+  if (Math.max(matt.width ?? 0, matt.height ?? 0) < MIN_SIDA_PX) return null;
+  const vit = { r: 255, g: 255, b: 255 };
+  const flat = await sharp(ra).flatten({ background: vit }).png().toBuffer();
+  // Trimmen utgår från hörnpixeln (vit efter utläggningen). Blir allt bortklippt, eller nästan inget kvar, är bilden inte en möbel på ett fält.
+  let trimmad: { data: Buffer; info: { width: number; height: number } };
+  try {
+    trimmad = await sharp(flat).trim({ threshold: 12 }).toBuffer({ resolveWithObject: true });
+  } catch {
+    return null;
+  }
+  if (trimmad.info.width < 120 || trimmad.info.height < 60) return null;
+  if (maxForhallande !== undefined && trimmad.info.width / trimmad.info.height > maxForhallande) return null;
+  const B = 640;
+  const H = 480;
+  const inre = await sharp(trimmad.data).resize(Math.round(B * fyllning), Math.round(H * fyllning), { fit: "inside", withoutEnlargement: false }).png().toBuffer({ resolveWithObject: true });
+  const sidled = Math.max(0, B - inre.info.width);
+  const hojdled = Math.max(0, H - inre.info.height);
+  const miniatyr = await sharp(inre.data)
+    .extend({ left: Math.floor(sidled / 2), right: Math.ceil(sidled / 2), top: Math.floor(hojdled / 2), bottom: Math.ceil(hojdled / 2), background: vit })
+    .jpeg({ quality: 88 })
+    .toBuffer();
+  return await skrivMiniatyr(miniatyr, abs, namn);
+}
+
 async function sparaOriginal(ra: Buffer, abs: string, namn: string): Promise<string | null> {
   if (ra.length === 0 || ra.length > MAX_BYTES) return null;
   const matt = await sharp(ra).metadata();
@@ -308,21 +384,44 @@ async function skrivMiniatyr(miniatyr: Buffer, abs: string, namn: string): Promi
  * under egna nycklar ("g:…", se pipeline/identify.ts) och skrivs bara av bilder som klarat ALLA kontroller.
  */
 /**
- * `register.v6.json`: två ändringar bar det namnet var för sig. 2026-11-12: v5 bar bilder som valts UTAN beskrivning och säljarens foto, och nyckeln skilde inte två möbler med samma namn åt
- * (IKEA PREBEN). 2026-12-09: v5 bar bilder som valts utan kategorikontroll (kategorigrind.ts); kortet för Soffadirekt Stockholm (en soffa) fick en fåtölj.
- *
- * `register.v7.json` (2026-12-11): utan variantkontroll (variantgrind.ts), under en nyckel utan antal sitsar.
- *
- * `register.v8.json` (2026-12-14): de två kedjorna slogs ihop. Bilder sparade under den ena saknar den andras skydd, så registret börjar om: varje ny post har kategori-, variant- och
- * underlagskontrollen, och nyckeln bär typ, utförande och generation (registerTyp i referensbild.ts).
+ * `register.v6.json` (2026-12-09): v5 bar bilder som valts utan kategorikontroll (kategorigrind.ts). Kedjan A → C → B litade på ett jämförande val, och kortet för Soffadirekt Stockholm (en soffa)
+ * fick en fåtölj; en sådan bild hade levt kvar i registret åt varje senare säljare. Ett nytt namn gör att alla gamla poster slutar gälla (modellerna letas upp på nytt, med grinden på). Nya poster skrivs
+ * bara av bilder som passerat valjBland, och bara för kandidater vars kategori är känd.
+ */
+/**
+ * `register.v7.json` (2026-12-11): v6 bar bilder som valts utan variantkontroll (variantgrind.ts), under en nyckel utan antal sitsar. En 4-sits bild sparad för en modell hade visats för nästa
+ * säljares 3-sits utan någon ny kontroll.
+ */
+/**
+ * `register.v8.json` (2026-12-16): v7 bar en bild på fel variant (en hörnsoffa med divan för Sweef Valen XL) som sparats under några timmar då variantkravet var uppmjukat, och bilder med miljö bakom
+ * möbeln. Från och med nu visas bara bilder med vit bakgrund (vitBakgrund.ts). Ett nytt namn gör att alla gamla poster slutar gälla.
  */
 const REGISTER_FIL = () => path.join(kandidatbilderDir(), "register.v8.json");
 
 let register: Map<string, string> | null = null;
+/** Sidan bilden kom från, bredvid registret (nyckel som registrets). Posten bär bilden den hör till: en bild som bytts ut är en länk som inte längre gäller. */
+let lankRegister: Map<string, { bild: string; kalla: string }> | null = null;
+const LANK_FIL = () => path.join(kandidatbilderDir(), "register.v8.lankar.json");
 
 /** Glömmer det inlästa registret. För tester, som byter katalog mellan körningar. */
 export function slappKandidatbildsregister(): void {
   register = null;
+  lankRegister = null;
+}
+
+async function laddaLankar(): Promise<Map<string, { bild: string; kalla: string }>> {
+  if (lankRegister) return lankRegister;
+  try {
+    const rå: unknown = JSON.parse(await readFile(LANK_FIL(), "utf8"));
+    const poster = Object.entries(rå as Record<string, unknown>).filter((p): p is [string, { bild: string; kalla: string }] => {
+      const v = p[1] as { bild?: unknown; kalla?: unknown } | null;
+      return !!v && typeof v.bild === "string" && typeof v.kalla === "string";
+    });
+    lankRegister = new Map(poster);
+  } catch {
+    lankRegister = new Map();
+  }
+  return lankRegister;
 }
 
 /** Typen är med i nyckeln när den är känd: Brandon som fåtölj och Brandon som soffa är två bilder. Okänd typ ger samma nyckel som förut. */
@@ -360,29 +459,66 @@ export async function registreradKandidatbild(
    * letande som hade kunnat lyckas.
    */
   const fil = path.join(kandidatbilderDir(), path.basename(träff));
-  return existsSync(fil) && (await miniatyrDuger(fil)) ? träff : null;
+  if (!existsSync(fil) || !(await miniatyrDuger(fil))) return null;
+  /**
+   * Bilden prövas på nytt varje gång den läses ur registret (2026-12-17). En post är skriven under de regler som gällde då: Valen Pre-made (XL) visades på en soffa på svart bakgrund, en divansoffa,
+   * som sparats kvällen innan vitkontrollen fick sin spärr mot mörka bakgrundsrutor, och den levde kvar i registret trots att dagens regler hade stoppat den. Kontrollen är gratis (en miniatyr läses).
+   * Faller bilden nu är posten som om den inte fanns: modellen letas upp på nytt, och den nya bilden skriver över den gamla.
+   */
+  if (vitBakgrundKravs() && !(await vitBakgrund(fil)).vit) return null;
+  return träff;
 }
 
-/** Skriver ned det som hittats. Tyst vid fel: ett register som inte kan skrivas är en långsam nästa gång. */
+/**
+ * Sidan som registrets bild hämtades från, eller null. Förut gav en registerträff bilden men ingen länk (2026-12-18: Bolias adresser är nummer, "…/02-023-40_00246/", så länken ur AI-svaret
+ * bär inget modellnamn och föll; kortet fick en bild man inte kunde kontrollera). Länken gäller bara så länge registrets bild är den bild den sparades med.
+ */
+export async function registreradKallank(brand: string | null | undefined, model: string, typ?: string | null): Promise<string | null> {
+  const k = nyckel(brand, model, typ);
+  const l = (await laddaLankar()).get(k);
+  if (!l) return null;
+  return (await laddaRegister()).get(k) === l.bild ? l.kalla : null;
+}
+
+/**
+ * Skriver ned det som hittats. Tyst vid fel: ett register som inte kan skrivas är en långsam nästa gång.
+ * `kalla` är produktsidan bilden kommer från, och ges bara när bild och sida hör ihop (steg A). Utan `kalla` rensas en gammal länk för den nyckeln när bilden byts.
+ */
 export async function registreraKandidatbilder(
-  poster: Array<{ brand: string | null | undefined; model: string; typ?: string | null; url: string }>,
+  poster: Array<{ brand: string | null | undefined; model: string; typ?: string | null; url: string; kalla?: string | null }>,
 ): Promise<void> {
   const reg = await laddaRegister();
+  const lankar = await laddaLankar();
   let nytt = false;
+  let nyaLankar = false;
   for (const p of poster) {
     if (!p.url.startsWith(URL_PREFIX)) continue;
     const k = nyckel(p.brand, p.model, p.typ);
-    if (reg.get(k) === p.url) continue;
-    reg.set(k, p.url);
-    nytt = true;
+    if (reg.get(k) !== p.url) {
+      reg.set(k, p.url);
+      nytt = true;
+    }
+    const gammal = lankar.get(k);
+    if (p.kalla && /^https?:\/\//i.test(p.kalla)) {
+      if (!gammal || gammal.bild !== p.url || gammal.kalla !== p.kalla) {
+        lankar.set(k, { bild: p.url, kalla: p.kalla });
+        nyaLankar = true;
+      }
+    } else if (gammal && gammal.bild !== p.url) {
+      lankar.delete(k);
+      nyaLankar = true;
+    }
   }
-  if (!nytt) return;
+  if (!nytt && !nyaLankar) return;
   try {
     await mkdir(kandidatbilderDir(), { recursive: true });
-    const fil = REGISTER_FIL();
-    const tmp = `${fil}.${process.pid}.tmp`;
-    await writeFile(tmp, JSON.stringify(Object.fromEntries(reg), null, 0), "utf8");
-    await rename(tmp, fil);
+    const skriv = async (fil: string, data: unknown) => {
+      const tmp = `${fil}.${process.pid}.tmp`;
+      await writeFile(tmp, JSON.stringify(data, null, 0), "utf8");
+      await rename(tmp, fil);
+    };
+    if (nytt) await skriv(REGISTER_FIL(), Object.fromEntries(reg));
+    if (nyaLankar) await skriv(LANK_FIL(), Object.fromEntries(lankar));
   } catch {
     /* se doc-kommentaren */
   }

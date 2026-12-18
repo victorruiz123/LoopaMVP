@@ -157,10 +157,30 @@ export function cmTal(text: string): number[] {
 /**
  * Gäller en sida kortets storlek? "samma": rubriken säger kortets mått. "annan": den säger ett annat. "okand": kortet har inget mått, eller rubriken säger inget (en sida om hela modellen).
  */
-export function storlekPaSidan(modell: string, titlar: string[]): "samma" | "annan" | "okand" {
+export function storlekPaSidan(modell: string, titlar: string[], adress?: string): "samma" | "annan" | "okand" {
   const kort = cmTal(delaStorlek(modell).storlek.join(" "));
   if (kort.length === 0) return "okand";
-  const sida = new Set(titlar.flatMap(cmTal));
+  // Storleken kan stå utan enhet: Front of Sweden har titeln "Zyl Puff Rund | 90" och adressen "…/zyl-puff-o90" (mätt 2026-12-17: sidan för Ø90 godkändes som Ø70:s och Ø130:s egen sida).
+  const sida = new Set([...titlar.flatMap(cmTal), ...titlar.flatMap(nakenaTal), ...(adress ? cmTalIAdress(adress) : [])]);
   if (sida.size === 0) return "okand";
   return kort.every((n) => sida.has(n)) ? "samma" : "annan";
+}
+
+/** Ett tal som ett eget avsnitt i en titel med lodräta streck ("Zyl Puff Rund | 90 | BOLIA"): en butiks sätt att skriva måttet utan enhet. */
+export function nakenaTal(titel: string): number[] {
+  return [...String(titel).matchAll(/(?:^|\|)\s*(\d{2,3})\s*(?=\||$)/g)].map((m) => Number(m[1]));
+}
+
+/** Storleken i adressens sökväg: "…/zyl-puff-o90", "…-ø70", "…/bord-120cm", "…%C3%B870". Bara sökvägen (inte frågedelen) och bara ett O/Ø direkt efter ett skiljetecken, så produktkoder ("02-023-40_00246") inte läses som mått. */
+export function cmTalIAdress(adress: string): number[] {
+  let sokvag = adress;
+  try {
+    sokvag = decodeURIComponent(new URL(adress).pathname);
+  } catch {
+    /* ogiltig adress eller felkodad: läs den som den är */
+  }
+  const ut = new Set<number>();
+  for (const m of sokvag.matchAll(/(?:^|[-_/])[oøØ]\s?(\d{2,3})(?![\d])/g)) ut.add(Number(m[1]));
+  for (const m of sokvag.matchAll(/(?:^|[-_/])(\d{2,3})-?cm(?![\p{L}])/giu)) ut.add(Number(m[1]));
+  return [...ut];
 }

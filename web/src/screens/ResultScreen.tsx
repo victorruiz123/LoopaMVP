@@ -7,6 +7,11 @@
  *
  * Togs fram i experimentet experiment/skickvy (oktober 2026) och ersatte den tidigare listan, där
  * alla fynd stod som kort med två knappar var och fyra knappar under.
+ *
+ * FRÅN GRANSKNINGSSIDAN (2026-12-17) går säljaren inte längre igenom varje skada. Fynden som står kvar efter
+ * bedömningen (`damageStands`) ligger redan i annonsen och visas som små bilder på granskningssidan; det som
+ * kräver ett svar är bara fynden bedömningen var OSÄKER på, och det är de som `start="osakra"` går igenom. Vill
+ * säljaren ändå titta på en skada öppnas den härifrån med `start="helhet"` och ett tryck på dess bild.
  */
 import { useEffect, useRef, useState } from "react";
 import { actOnDamage, addDamageFromPhoto, getJob, imageUrl } from "../api";
@@ -16,6 +21,7 @@ import EvidenceViewer from "../components/EvidenceViewer";
 import { AlertIcon, ArrowLeftIcon, CameraIcon, ChevronRight } from "../components/icons";
 import FlowSteps from "../components/FlowSteps";
 import { DAMAGE_TYPE_OPTIONS, SEVERITY_OPTIONS, typeLabel, severityLabel } from "../lib/labels";
+import { damageStands } from "../lib/damages";
 import { fileToDataUrl } from "../lib/imageResize";
 import { usePageTitle } from "../lib/pageTitle";
 import { t as translate, useT } from "../lib/i18n";
@@ -28,10 +34,22 @@ export default function ResultScreen({
   onHome,
   onContinue,
   skickTest = false,
+  start,
+  tillbakaText,
 }: {
   jobId: string;
   onHome: () => void;
   onContinue: (result: ConditionResult) => void;
+  /**
+   * Var skärmen börjar. Osatt = som förut: vid första skadan utan svar, annars helheten (skicktestsidan).
+   *   "osakra" — bara de fynd bedömningen var osäker på och som säljaren inte svarat på; när de är besvarade
+   *              lämnas skärmen via `onContinue` utan att helheten visas.
+   *   "helhet" — helheten; ett tryck på en skada öppnar den, och efter svaret är man tillbaka i helheten.
+   *   { skadaId } — just den skadan, och efter svaret är skärmen klar (`onContinue`).
+   */
+  start?: "osakra" | "helhet" | { skadaId: string };
+  /** Vad vägen tillbaka heter. Standard "Startsidan". */
+  tillbakaText?: string;
   /**
    * Skicktestsidan (web/skicktest.html) visar samma skärm, men utan det som hör till resten av flödet: ingen
    * stegindikator (Modell/Mått/Pris/Skick), ingen väg "Till annonsen" — knappen blir "Testa igen" — och inga
@@ -76,9 +94,14 @@ export default function ResultScreen({
   useEffect(() => {
     if (!result || lage) return;
     const skador = attGranska(result);
-    const forsta = skador.findIndex((d) => !d.sellerAction);
+    if (start === "helhet") return setLage({ steg: "helhet" });
+    if (typeof start === "object") {
+      const i = skador.findIndex((d) => d.id === start.skadaId);
+      return setLage(i === -1 ? { steg: "helhet" } : { steg: "granska", index: i });
+    }
+    const forsta = start === "osakra" ? skador.findIndex((d) => behoverSvar(d)) : skador.findIndex((d) => !d.sellerAction);
     setLage(forsta === -1 ? { steg: "helhet" } : { steg: "granska", index: forsta });
-  }, [result, lage]);
+  }, [result, lage, start]);
 
   if (!result || !lage) {
     return (
@@ -100,8 +123,19 @@ export default function ResultScreen({
       const nytt = await actOnDamage(jobId, d.id, action, patch);
       setResult(nytt);
       setRedigerar(false);
+      const alla = attGranska(nytt);
+      if (start === "osakra") {
+        // Bara de osäkra, och när de är besvarade är skärmen klar — helheten har granskningssidan redan.
+        const nasta = alla.findIndex((x) => behoverSvar(x));
+        if (nasta === -1) return onContinue(nytt);
+        return setLage({ steg: "granska", index: nasta });
+      }
+      // En enda skada, öppnad från granskningssidan: klart när den är besvarad.
+      if (typeof start === "object") return onContinue(nytt);
+      // Öppnad ur helheten: tillbaka dit, inte vidare genom resten av skadorna.
+      if (start === "helhet") return setLage({ steg: "helhet" });
       const nasta = lage.index + 1;
-      setLage(nasta < attGranska(nytt).length ? { steg: "granska", index: nasta } : { steg: "helhet" });
+      setLage(nasta < alla.length ? { steg: "granska", index: nasta } : { steg: "helhet" });
     } finally {
       setSparar(false);
     }
@@ -137,9 +171,9 @@ export default function ResultScreen({
     return (
       <div className="screen screen-light v2">
         <button className="btn btn-text btn-back" onClick={onHome}>
-          <ArrowLeftIcon /> {skickTest ? t("Avsluta testet") : t("Startsidan")}
+          <ArrowLeftIcon /> {skickTest ? t("Avsluta testet") : (tillbakaText ?? t("Startsidan"))}
         </button>
-        {!skickTest && <FlowSteps current={4} />}
+        {!skickTest && !start && <FlowSteps current={3} />}
 
         {/*
           KORTET. Bilden i sina egna proportioner, så stor som skärmen tillåter, och frågan och svaren
@@ -240,9 +274,9 @@ export default function ResultScreen({
   return (
     <div className="screen screen-light v2 v2-helhet-skarm v2-h">
       <button className="btn btn-text btn-back" onClick={onHome}>
-        <ArrowLeftIcon /> {skickTest ? t("Avsluta testet") : t("Startsidan")}
+        <ArrowLeftIcon /> {skickTest ? t("Avsluta testet") : (tillbakaText ?? t("Startsidan"))}
       </button>
-      {!skickTest && <FlowSteps current={4} />}
+      {!skickTest && !start && <FlowSteps current={3} />}
 
       {/*
         HELHETEN, så stilla som möjligt: betyget i en tunn ring som fylls efter skicket, skickets namn,
@@ -304,7 +338,7 @@ export default function ResultScreen({
             onContinue(result);
           }}
         >
-          <span>{skickTest ? t("Testa igen") : t("Till annonsen")}</span>
+          <span>{skickTest ? t("Testa igen") : start ? t("Klart") : t("Till annonsen")}</span>
           {!skickTest && <ChevronRight size={18} />}
         </button>
         <div className="v2-h-par">
@@ -390,16 +424,16 @@ function Kort({
 }
 
 /** Betygets färg — samma som GradeBadge (components/GradeBadge.tsx), som inte exporterar sin tabell. */
-const BETYGSFARG: Record<string, string> = { A: "#2F7A50", B: "#62A15C", C: "#C9922E", D: "#E07B2C", E: "#C4442E", F: "#96271C" };
+export const BETYGSFARG: Record<string, string> = { A: "#2F7A50", B: "#62A15C", C: "#C9922E", D: "#E07B2C", E: "#C4442E", F: "#96271C" };
 /** Hur långt ringen fylls: A nästan hel, F en bit. */
-const FYLLNAD: Record<string, number> = { A: 96, B: 84, C: 70, D: 55, E: 40, F: 24 };
+export const FYLLNAD: Record<string, number> = { A: 96, B: 84, C: 70, D: 55, E: 40, F: 24 };
 
 /**
  * En rund bild inzoomad på skadan — skadans eget utsnitt ur bevisfotot, utan ram eller markering.
  * Zoomen räknas så att markeringens största sida fyller ungefär rundeln, och utsnittet centreras på
  * skadans mitt.
  */
-function Lins({
+export function Lins({
   jobId,
   skada,
   bilder,
@@ -441,8 +475,16 @@ function Lins({
   );
 }
 
+/**
+ * Ett fynd som bedömningen var osäker på och som säljaren inte svarat på. Det står inte kvar i annonsen
+ * (`damageStands`) förrän säljaren sagt att det finns — så det är DEN frågan skärmen ställer i `start="osakra"`.
+ */
+export function behoverSvar(d: Damage): boolean {
+  return !d.sellerAction && !damageStands(d);
+}
+
 /** Skadorna säljaren ska ta ställning till — samma urval som den nuvarande skärmen visar. */
-function attGranska(result: ConditionResult): Damage[] {
+export function attGranska(result: ConditionResult): Damage[] {
   return result.damages.filter((d) => d.verification !== "REJECTED" || d.sellerAction);
 }
 

@@ -23,6 +23,11 @@ import { GlomtLosenordForm } from "./LosenordScreen";
  * skrivit sitt postnummer och tryckt "Logga in och betala". Texten måste säga vad kontot är till för
  * i just det ärendet — ordern, leveranstiden, kvittot — och framför allt att möbeln ligger kvar.
  *
+ * `publish` ber BARA om e-post och lösenord (2026-12-17). Det är det sista som står mellan säljaren och en
+ * lagd annons, efter ett helt flöde, och adressformuläret (gata, postnummer, ort, hus eller lägenhet, våning,
+ * portkod) var sex fält till vid exakt det ögonblick säljaren redan gett mest. Adressen behövs för hämtningen,
+ * som sker först när möbeln är såld — den frågas därför på kvittot (components/HamtadressKort) och inte här.
+ *
  * De två föregående är samma grind på två olika ställen, och texten måste säga vilket. "Bilderna är klara"
  * är sant efter filmningen och en ren gåta före den — den som just tryckt på IKEA har inga bilder och
  * undrar vems de är. I båda lägena är registrering det troliga ärendet, så den fliken ligger uppe från
@@ -88,25 +93,27 @@ export default function AuthScreen({
     // Det webbläsaren inte kan kontrollera själv: postnumrets form och ett val bland radioknappar
     // som `required` inte alltid fångar i Safari.
     const postnummerSiffror = postnummer.replace(/\D/g, "");
-    if (isSignup && postnummerSiffror.length !== 5) {
+    if (isSignup && !publish && postnummerSiffror.length !== 5) {
       setMessage({ tone: "error", text: t("Postnumret ska vara fem siffror.") });
       return;
     }
-    if (isSignup && !boende) {
+    if (isSignup && !publish && !boende) {
       setMessage({ tone: "error", text: t("Välj om du bor i hus eller lägenhet.") });
       return;
     }
     setBusy(true);
     try {
       if (isSignup) {
-        const adress: Adress = {
-          gatuadress: gatuadress.trim(),
-          postnummer: postnummerSiffror,
-          ort: ort.trim(),
-          boende: boende!,
-          portkod: portkod.trim() || null,
-          vaning: boende === "lagenhet" ? vaning.trim() || null : null,
-        };
+        const adress: Adress | null = publish
+          ? null
+          : {
+              gatuadress: gatuadress.trim(),
+              postnummer: postnummerSiffror,
+              ort: ort.trim(),
+              boende: boende!,
+              portkod: portkod.trim() || null,
+              vaning: boende === "lagenhet" ? vaning.trim() || null : null,
+            };
         const { error } = await signUp(email, password, adress);
         if (error) throw error;
         // Kontot är skapat — logga in direkt i stället för att skicka säljaren tillbaka till
@@ -305,7 +312,7 @@ export default function AuthScreen({
               </button>
             )}
 
-            {isSignup && (
+            {isSignup && !publish && (
               <>
                 {/* En div och inte en label runt fältet: förslagslistan är klickbar, och klickbart
                     innehåll hör inte hemma inuti en label. */}
@@ -398,6 +405,10 @@ export default function AuthScreen({
                   </label>
                 </div>
               </>
+            )}
+
+            {isSignup && publish && (
+              <span className="auth-hint">{t("Adressen där vi hämtar möbeln frågar vi efter när annonsen är uppe.")}</span>
             )}
 
             {message && <p className={`auth-message auth-message-${message.tone}`}>{message.text}</p>}

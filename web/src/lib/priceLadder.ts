@@ -1,4 +1,5 @@
 import { currentLang } from "./i18n";
+import { prisGranser } from "./priceLimits";
 import type { PriceEstimate } from "../types";
 
 /**
@@ -66,12 +67,15 @@ export function roundToRung(value: number): number {
 /**
  * Reglagens ytterlägen.
  *
- * Prismotorns spann är utgångspunkten men inte en gräns: en säljare som vet något om just sin möbel —
- * en ovanlig färg, ett nyligen omklätt tyg — ska kunna begära mer än "säljs långsamt", och den som
- * bara vill bli av med den ska kunna gå under "säljs snabbt". Marginalerna åt båda hållen finns för
- * att reglaget inte ska ta emot där motorn slutar.
+ * SEDAN 2026-12-17 ÄR DE GRÄNSER, inte marginaler: högsta pris är taket (aldrig över prisets "högt", aldrig mer än 40 % över rekommenderat) och lägsta är golvet (150 kr, och 60 % av "snabb").
+ * Loopa vill att möblerna blir sålda, så en säljare får inte sätta ett pris som ingen köper — och inte ett så lågt att försäljningen knappt är värd att göra. Se priceLimits.ts, som servern
+ * har en identisk kopia av och som avvisar allt utanför.
+ *
+ * Utan ett pris att mäta mot (bara ManuellPrisplan, som inte använder det här) gäller de gamla, vida marginalerna nedan.
  */
 export function ladderBounds(price: PriceEstimate): { min: number; max: number; step: number } {
+  const gransen = prisGranser(price);
+  if (gransen) return { min: gransen.floorMin, max: gransen.startMax, step: gransen.step };
   const mid = price.default ?? 1000;
   const low = price.low ?? Math.round(mid * 0.7);
   const high = price.high ?? Math.round(mid * 1.3);

@@ -582,7 +582,7 @@ function tomIngang(sida: string): Ingang {
  * Tradera-post finns (se `overlamnad` i AnnonsIn). Det sista läses ur jobbet och inte ur flödet,
  * eftersom en säljare kan komma tillbaka och trycka i ett senare besök.
  */
-export const SALJSTEG = ["home", "capture", "starting", "identify", "specs", "price", "analysis", "result", "listing", "salj", "lamnad"] as const;
+export const SALJSTEG = ["home", "capture", "starting", "identify", "specs", "review", "price", "analysis", "result", "listing", "salj", "lamnad"] as const;
 const SALJ_INDEX = new Map<string, number>(SALJSTEG.map((s, i) => [s, i]));
 const SALJ = SALJ_INDEX.get("salj")!;
 const LAMNAD = SALJ_INDEX.get("lamnad")!;

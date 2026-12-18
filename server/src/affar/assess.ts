@@ -219,7 +219,12 @@ export async function assessSubmission(
   if (model) {
     try {
       const price = await estimatePrice({ brand, model }, [], gradeToCanonical(grade), images[0]?.base64 ?? null);
-      if (price?.status === "ok" && price.low !== null && price.high !== null && usableRange(price.low, price.high, price.matchCount)) {
+      if (
+        price?.status === "ok" &&
+        price.low !== null &&
+        price.high !== null &&
+        usableRange(price.low, price.high, price.matchCount, price.method === "ai" && price.confidence !== "low")
+      ) {
         marketLowSek = price.low;
         marketHighSek = price.high;
       }
@@ -265,10 +270,12 @@ export async function assessSubmission(
  * alltid "inom" 300–4 250.
  *
  * UNDERLAGET: motorn räknar på jämförbara annonser, och tre är det minsta antal där ett spann är en
- * observation snarare än ett sammanträffande.
+ * observation snarare än ett sammanträffande. Ett pris ur Googles AI-läge (sedan 2026-12-16) har ingen
+ * annonsräkning — `matchCount` är där antalet källor, och två källor räcker för ett bra svar — så det
+ * släpps igenom på AI-lägets egen säkerhet i stället: allt utom "låg" gäller, "låg" faller som förut.
  */
-function usableRange(low: number, high: number, matchCount: number): boolean {
-  if (matchCount < 3) return false;
+function usableRange(low: number, high: number, matchCount: number, aiGrundat = false): boolean {
+  if (!aiGrundat && matchCount < 3) return false;
   if (low <= 0) return false;
   return high / low <= 5;
 }
