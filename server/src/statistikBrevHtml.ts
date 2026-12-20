@@ -16,7 +16,7 @@
  */
 
 import type { Jamforelse, Mobel, MobelSumma } from "./statistikBrev.js";
-import { okning } from "./statistikBrev.js";
+import { okning, periodText, RAPPORT_NAMN } from "./statistikBrev.js";
 import { forslagDag, forslagLankar, forslagRubrik, knappText, type PrisForslag } from "./statistikBrevPris.js";
 
 const C = {
@@ -403,12 +403,12 @@ export function byggHtml(opt: {
 }): string {
   const { mobler, summor, jamfor, kanaler, profilUrl } = opt;
   const nu = opt.nu ?? new Date();
-  const hej = opt.fornamn ? `Hej ${opt.fornamn}!` : "Hej!";
-  const idag = nu.toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm", day: "numeric", month: "long" });
+  const hej = opt.fornamn ? `God morgon ${opt.fornamn}!` : "God morgon!";
+  const idag = nu.toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm", weekday: "long", day: "numeric", month: "long" });
   const antal = mobler.length;
-  const rubrik = antal === 1 ? "Så går det för din möbel" : `Så går det för dina ${antal} möbler`;
+  const rubrik = antal === 1 ? "Så går försäljningen av din möbel" : `Så går försäljningen av dina ${antal} möbler`;
   const sedanDag = kort(jamfor.at).replace(/\s\d{2}:\d{2}$/, "").replace(/\.$/, "");
-  const sedan = jamfor.kalla === "brev" ? `sedan förra brevet ${sedanDag}` : `senaste ${opt.dagar} dagarna`;
+  const sedan = jamfor.kalla === "brev" ? `sedan förra rapporten ${sedanDag}` : periodText(opt.dagar);
   const totalt = sett(summor, jamfor.perMobel, mobler.map((m) => m.jobId));
 
   const halva = (rubrik: string, tal_: string, under: string, farg: string, kant: boolean) => `<td width="50%" valign="top" style="padding:22px 22px 20px;${
@@ -423,9 +423,9 @@ export function byggHtml(opt: {
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:${C.ink};border-radius:18px;"><tr>
       ${halva("Totalt", tal(totalt.nu), `visningar och klick på ${kanaler}`, "#ffffff", false)}
       ${halva(
-        jamfor.kalla === "brev" ? `Sedan ${sedanDag}` : `Senaste ${opt.dagar} dagarna`,
+        jamfor.kalla === "brev" ? `Sedan ${sedanDag}` : periodText(opt.dagar).replace(/^s/, "S"),
         upp === null ? "–" : `${upp > 0 ? "+" : ""}${tal(upp)}`,
-        upp === null ? "ingen historik ännu" : jamfor.kalla === "brev" ? "nya sedan förra brevet" : `nya sedan ${sedanDag}`,
+        upp === null ? "ingen historik ännu" : jamfor.kalla === "brev" ? "nya sedan förra rapporten" : `nya sedan ${sedanDag}`,
         upp !== null && upp > 0 ? "#ff8a5c" : "#ffffff",
         true,
       )}
@@ -449,7 +449,7 @@ export function byggHtml(opt: {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light">
 <meta name="supported-color-schemes" content="light">
-<title>${esc(rubrik)}</title>
+<title>${RAPPORT_NAMN} – ${esc(rubrik)}</title>
 </head>
 <body style="margin:0;padding:0;background:${C.bg};-webkit-text-size-adjust:100%;">
 <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">${forhand}&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;</div>
@@ -459,7 +459,7 @@ export function byggHtml(opt: {
       <tr><td style="padding:0 4px 28px;">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
           <td><span style="font-size:28px;line-height:32px;font-weight:800;letter-spacing:-.04em;color:${C.accent};">loopa</span></td>
-          <td align="right" style="font-size:13px;color:${C.mutedSoft};">${esc(idag)}</td>
+          <td align="right" style="font-size:13px;line-height:17px;color:${C.mutedSoft};"><span style="font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:${C.accent};">${RAPPORT_NAMN}</span><br>${esc(idag)}</td>
         </tr></table>
       </td></tr>
       <tr><td style="padding:0 4px 20px;">
@@ -475,8 +475,8 @@ export function byggHtml(opt: {
         Siffrorna kommer direkt från Tradera och Blocket — samma siffror som marknadsplatserna visar dig som säljare. Tiden vid varje marknadsplats är när de lästes av.<br><br>
         ${
           opt.avregistreraUrl
-            ? `Vill du inte få de här breven? <a href="${esc(opt.avregistreraUrl)}" style="color:${C.mutedSoft};">Sluta skicka statistikbrev</a>.`
-            : "Vill du inte få de här breven? Svara på mejlet så slutar vi skicka dem."
+            ? `Vill du inte få morgonrapporten? <a href="${esc(opt.avregistreraUrl)}" style="color:${C.mutedSoft};">Sluta skicka morgonrapporten</a>.`
+            : "Vill du inte få morgonrapporten? Svara på mejlet så slutar vi skicka den."
         }<br><br>
         <span style="color:${C.accent};font-weight:800;">loopa</span> · <a href="https://loopa.nu" style="color:${C.mutedSoft};">loopa.nu</a>
       </td></tr>

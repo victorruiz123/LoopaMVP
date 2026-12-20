@@ -50,7 +50,7 @@ test("brevet bär länken i text och HTML, och List-Unsubscribe-huvudena", () =>
   const b = byggBrev("anna@exempel.se", [mobel()], null);
   assert.match(b.body, /Avsluta här: https:\/\/loopa\.nu\/api\/butik\/statistikbrev\/avregistrera\?e=anna%40exempel\.se&t=/);
   assert.doesNotMatch(b.body, /Svara på mejlet/);
-  assert.match(b.html!, /Sluta skicka statistikbrev/);
+  assert.match(b.html!, /Sluta skicka morgonrapporten/);
   assert.match(b.headers!["List-Unsubscribe"], /^<https:\/\/loopa\.nu\/api\/butik\/statistikbrev\/avregistrera\?/);
   assert.equal(b.headers!["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click");
 });
@@ -83,12 +83,14 @@ test("kundbrevstaket i förväg: bara med riktig leverantör och bara för kundb
   const forra = process.env.EMAIL_PROVIDER;
   try {
     process.env.EMAIL_PROVIDER = "file";
-    assert.equal(await kundbrevVantarTill("kund@loopa-prov.se", "statistikbrev"), null);
+    assert.equal(await kundbrevVantarTill("kund@loopa-prov.se", "puls"), null);
     process.env.EMAIL_PROVIDER = "smtp";
-    assert.ok(await kundbrevVantarTill("kund@loopa-prov.se", "statistikbrev"));
+    assert.ok(await kundbrevVantarTill("kund@loopa-prov.se", "puls"));
+    // Morgonrapporten går varje morgon och är undantagen från taket (sedan 2026-12-20).
+    assert.equal(await kundbrevVantarTill("kund@loopa-prov.se", "statistikbrev"), null);
     assert.equal(await kundbrevVantarTill("kund@loopa-prov.se", "statistikbrev-prov"), null);
-    assert.equal(await kundbrevVantarTill("ny@loopa-prov.se", "statistikbrev"), null);
-    assert.equal(await kundbrevVantarTill("kund@loopa-prov.se", "statistikbrev", new Date(Date.now() + 4 * 86_400_000)), null);
+    assert.equal(await kundbrevVantarTill("ny@loopa-prov.se", "puls"), null);
+    assert.equal(await kundbrevVantarTill("kund@loopa-prov.se", "puls", new Date(Date.now() + 4 * 86_400_000)), null);
   } finally {
     if (forra === undefined) delete process.env.EMAIL_PROVIDER;
     else process.env.EMAIL_PROVIDER = forra;

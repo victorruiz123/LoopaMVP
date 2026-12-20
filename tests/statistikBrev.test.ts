@@ -66,7 +66,7 @@ function mobel(jobId: string, titel: string, visningar: number, klick: number): 
 test("ett brev per säljare med ett avsnitt per möbel", () => {
   const brev = byggBrev("anna@example.se", [mobel("a", "Sjuan", 340, 80), mobel("b", "Soffbord", 12, 5)], null);
   assert.equal(brev.to, "anna@example.se");
-  assert.equal(brev.subject, "Så går det för dina 2 möbler");
+  assert.equal(brev.subject, "Morgonrapport: så går försäljningen av dina 2 möbler");
   assert.match(brev.body, /── Sjuan ──/);
   assert.match(brev.body, /── Soffbord ──/);
   assert.match(brev.body, /Visningar: 340 totalt\n/, "ingen historik → bara totalen");
@@ -83,10 +83,10 @@ test("andra brevet visar förändringen sedan förra", () => {
   const m = mobel("a", "Sjuan", 340, 80);
   const fore = { at: "2026-11-16T08:00:00.000Z", perMobel: { a: { ...summaFor(mobel("a", "Sjuan", 288, 80).statistik) } } };
   const brev = byggBrev("anna@example.se", [m], fore);
-  assert.equal(brev.subject, "Så går det för Sjuan");
+  assert.equal(brev.subject, "Morgonrapport: så går försäljningen av Sjuan");
   assert.match(brev.body, /Visningar: 340 totalt, \+52 sedan 16 nov/);
   assert.match(brev.body, /Klick: 80 totalt, ±0 sedan 16 nov/);
-  assert.match(brev.body, /sedan förra brevet/);
+  assert.match(brev.body, /sedan förra rapporten/);
 });
 
 test("takten: dags efter rätt antal dagar, aldrig när avstängt", () => {
@@ -154,7 +154,7 @@ test("HTML-versionen: rubrik, bild, knapp, gröna lappar och escapad titel", () 
   const fore = { at: "2026-11-19T08:00:00.000Z", perMobel: { a: summaFor(mobel("a", "x", 288, 80).statistik) } };
   const brev = byggBrev("anna@example.se", [m], fore);
   assert.ok(brev.html);
-  assert.match(brev.html!, /Så går det för din möbel/);
+  assert.match(brev.html!, /Så går försäljningen av din möbel/);
   assert.match(brev.html!, /Bord &lt;med&gt; &amp; &quot;citat&quot;/);
   assert.doesNotMatch(brev.html!, /<med>/);
   assert.match(brev.html!, /src="https:\/\/loopa\.nu\/api\/cards\/LP-X\/cover"/);
@@ -177,8 +177,8 @@ test("förnamnet hälsar, och dagsdiagrammet räknas ur Traderas dagspunkter och
   const dagar = perDag(m, new Date("2026-11-23T12:00:00.000Z"));
   assert.deepEqual(dagar.map((d) => [d.datum, d.antal]), [["2026-11-21", 6], ["2026-11-22", 9], ["2026-11-23", 0]]);
   const brev = byggBrev("anna@example.se", [m], null, "Anna");
-  assert.match(brev.html!, /Hej Anna!/);
-  assert.match(brev.body, /^Hej Anna!/);
+  assert.match(brev.html!, /God morgon Anna!/);
+  assert.match(brev.body, /^MORGONRAPPORT – .+\n\nGod morgon Anna!/);
 });
 
 test("första brevet räknar 'sedan senast' ur historiken, och en omläggning ger inga negativa visningar", async () => {

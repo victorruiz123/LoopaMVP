@@ -202,17 +202,17 @@ export function prisRekommendation(lage: PrisLage | null | undefined, nytt: Nytt
       nytt.kontakter > 0
         ? `${nytt.kontakter === 1 ? "en köpare har" : `${nytt.kontakter} köpare har`} hört av sig`
         : `${nytt.sparade} personer har sparat möbeln`;
-    const varfor = `Sedan förra brevet ${vad}. Intresset finns — då är det onödigt att sänka just nu.`;
+    const varfor = `Sedan förra rapporten ${vad}. Intresset finns — då är det onödigt att sänka just nu.`;
     return {
       typ: "behall",
       ...bas,
       varfor,
-      skal: `Sedan förra brevet ${vad}. Vi rekommenderar att behålla ${kr(lage.currentPrice)} en vecka till i stället för att sänka till ${kr(till)} den ${dag(lage.nextDropAt)}.`,
+      skal: `Sedan förra rapporten ${vad}. Vi rekommenderar att behålla ${kr(lage.currentPrice)} en vecka till i stället för att sänka till ${kr(till)} den ${dag(lage.nextDropAt)}.`,
     };
   }
 
   if (!intresse && nytt.bud === 0 && nytt.exponering >= SANK_MIN_EXPONERING && kvar > SANK_MIN_KVAR_MS) {
-    const tittat = `${nytt.exponering.toLocaleString("sv-SE")} personer har tittat sedan förra brevet, men ingen har sparat, skrivit eller budat`;
+    const tittat = `${nytt.exponering.toLocaleString("sv-SE")} personer har tittat sedan förra rapporten, men ingen har sparat, skrivit eller budat`;
     return {
       typ: "sank",
       ...bas,

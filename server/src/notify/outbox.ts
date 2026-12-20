@@ -159,7 +159,7 @@ export function arPlatshallare(to: string): boolean {
 /**
  * KUNDBREVSTAKET: en kund får högst ETT brev var fjärde dag, oavsett vad brevet gäller.
  *
- * Beslutat 2026-11-25. Statistikbrevet, veckans puls, träffnotiserna, tömningsbesked, förnyelse,
+ * Beslutat 2026-11-25. Veckans puls, träffnotiserna, tömningsbesked, förnyelse,
  * deadline och förtur räknas ihop per adress — ett brev ur någon av dem stänger för alla de andra i
  * fyra dygn. Taket sitter här, vid avsändaren, och inte i varje funktion: då kan ingen ny brevsort
  * gå förbi det av misstag.
@@ -187,6 +187,10 @@ const UNDANTAGNA_SORTER = new Set([
   // SMS-kvittot när frakten är bokad (butik/notiser.ts). Går genom sms.ts och inte hit, men står
   // här så att sorten är beslutad om den någon gång också blir ett brev.
   "frakt-bokad",
+  // Morgonrapporten (statistikBrev.ts) går varje morgon och har egen takt och avregistrering.
+  // Undantagen sedan 2026-12-20: med taket hade den bara gått var fjärde dag och stängt för alla
+  // andra kundbrev. Den räknas inte heller in i taket, så träffnotiser m.m. går som förut.
+  "statistikbrev",
   // prov
   "statistikbrev-prov", "test",
 ]);

@@ -3679,7 +3679,7 @@ void import("./massproductionsKontakt.js").then(({ startMassproductionsKontakt }
 // tredje timme. Se kanalStatistik.ts.
 startKanalStatistik();
 
-// Statistikbrevet till säljarna: var STATISTIK_BREV_DAGAR:e dag kl. STATISTIK_BREV_TID (18:00) svensk
+// Morgonrapporten (statistikbrevet) till säljarna: var STATISTIK_BREV_DAGAR:e dag kl. STATISTIK_BREV_TID (07:00) svensk
 // tid, ur svepets senaste siffror. Av som förval. Se statistikBrev.ts.
 void import("./statistikBrev.js").then(({ startStatistikBrev }) => startStatistikBrev());
 

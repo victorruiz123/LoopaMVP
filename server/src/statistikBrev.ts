@@ -1,5 +1,6 @@
 /**
- * Statistikbrevet till säljaren: hur deras möbler går på Tradera och Blocket.
+ * Statistikbrevet till säljaren: hur deras möbler går på Tradera och Blocket. Utåt heter det
+ * MORGONRAPPORTEN (sedan 2026-12-20) och går varje morgon: STATISTIK_BREV_DAGAR=1, STATISTIK_BREV_TID=07:00.
  *
  * SAMMA SIFFROR SOM ANNONSVYN. Ingenting läses här — brevet byggs ur robotarnas senaste avläsning
  * (kanalStatistik.ts `statistikFor`), precis som "Så går annonsen" i säljarens vy. Det som står i
@@ -17,7 +18,7 @@
  * brevet går till riktiga kunder så fort EMAIL_PROVIDER=gmail/smtp, och det ska vara ett aktivt beslut
  * att slå på det, inte något som följer med en utrullning.
  *
- * KLOCKSLAGET är STATISTIK_BREV_TID (svensk tid, förval 18:00). `startStatistikBrev` tittar var tionde
+ * KLOCKSLAGET är STATISTIK_BREV_TID (svensk tid, förval 07:00). `startStatistikBrev` tittar var tionde
  * minut och släpper fram brevet från klockslaget och två timmar framåt — så brevet går 18:00 och inte
  * när ett statistiksvep råkar bli klart, och en omstart 18:30 tappar inte dagens brev. Fyra dagar
  * räknas med en timmes marginal, så brevet glider inte: 18:05 i dag blir 18:00 om fyra dagar.
@@ -32,8 +33,8 @@
  * annons som står som Såld, tar möbeln ur brevet. Går butikslagret inte att läsa skickas ingenting
  * — hellre ett brev för sent än ett "så går annonsen" om en möbel som redan är såld.
  *
- * KUNDBREVSTAKET (notify/outbox.ts) prövas i förväg: en säljare som nyss fått ett annat kundbrev
- * räknas som "väntar", inte som ett fel, och syns så också i förhandsgranskningen.
+ * KUNDBREVSTAKET (notify/outbox.ts) gäller inte längre brevet (sorten "statistikbrev" är undantagen
+ * sedan morgonrapporten blev daglig). Prövningen i förväg står kvar och svarar då alltid null.
  *
  * ETT BREV SOM FÖLL bokförs inte, och försöks igen vid nästa svep. Ett skickat brev bokförs direkt,
  * så en krasch mitt i körningen skickar aldrig samma brev två gånger.
@@ -258,11 +259,19 @@ export function arDags(senast: string | null | undefined, nu: Date, dagar: numbe
   return nu.getTime() - new Date(senast).getTime() >= dagar * 86_400_000 - 3_600_000;
 }
 
-/** Klockslaget brevet går, "HH:MM" i svensk tid. STATISTIK_BREV_TID, förval 18:00; ogiltigt → 18:00. */
+/** Klockslaget brevet går, "HH:MM" i svensk tid. STATISTIK_BREV_TID, förval 07:00; ogiltigt → 07:00. */
 export function brevTid(): string {
-  const t = (process.env.STATISTIK_BREV_TID ?? "18:00").trim();
-  return /^([01]\d|2[0-3]):[0-5]\d$/.test(t) ? t : "18:00";
+  const t = (process.env.STATISTIK_BREV_TID ?? "07:00").trim();
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(t) ? t : "07:00";
 }
+
+/** "senaste dygnet" / "senaste 4 dagarna". Ren. */
+export function periodText(dagar: number): string {
+  return dagar === 1 ? "senaste dygnet" : `senaste ${dagar} dagarna`;
+}
+
+/** Brevets namn utåt. */
+export const RAPPORT_NAMN = "Morgonrapport";
 
 /** Så länge efter klockslaget brevet får gå: en omstart eller ett kundbrevstak ska inte tappa dagen. */
 const FONSTER_MIN = 120;
@@ -470,10 +479,12 @@ export function byggBrev(
   const tradera = mobler.some((m) => m.statistik.tradera);
   const blocket = mobler.some((m) => m.statistik.blocket);
   const kanaler = tradera && blocket ? "Tradera och Blocket" : tradera ? "Tradera" : "Blocket";
-  rader.push(fornamn ? `Hej ${fornamn}!` : "Hej!", "");
+  const idag = nu.toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm", weekday: "long", day: "numeric", month: "long" });
+  rader.push(`${RAPPORT_NAMN.toUpperCase()} – ${idag}`, "");
+  rader.push(fornamn ? `God morgon ${fornamn}!` : "God morgon!", "");
   rader.push(
-    `Så här går ${antal === 1 ? "din möbel" : "dina möbler"} på ${kanaler}: totalt sedan annonsen lades upp, och vad som hänt ${
-      fore ? `sedan förra brevet (${tidpunkt(fore.at)})` : `de senaste ${dagar} dagarna (sedan ${sedan})`
+    `Så här går försäljningen av ${antal === 1 ? "din möbel" : "dina möbler"} på ${kanaler}: totalt sedan annonsen lades upp, och vad som hänt ${
+      fore ? `sedan förra rapporten (${tidpunkt(fore.at)})` : `${periodText(dagar).replace("senaste", "de senaste")} (sedan ${sedan})`
     }.`,
   );
 
@@ -522,7 +533,7 @@ export function byggBrev(
   const avreg = avregistreringsLank(epost);
   rader.push(
     "",
-    avreg ? `Vill du inte få de här breven? Avsluta här: ${avreg}` : "Vill du inte få de här breven? Svara på mejlet så slutar vi skicka dem.",
+    avreg ? `Vill du inte få morgonrapporten? Avsluta här: ${avreg}` : "Vill du inte få morgonrapporten? Svara på mejlet så slutar vi skicka den.",
     "",
     "Hälsningar,",
     "Loopa",
@@ -530,7 +541,8 @@ export function byggBrev(
 
   const medForslag = mobler.filter((m) => forslag[m.jobId] && forslagLankar(forslag[m.jobId].id)).length;
   const subject =
-    (antal === 1 ? `Så går det för ${mobler[0].titel}` : `Så går det för dina ${antal} möbler`) +
+    `${RAPPORT_NAMN}: ` +
+    (antal === 1 ? `så går försäljningen av ${mobler[0].titel}` : `så går försäljningen av dina ${antal} möbler`) +
     (medForslag === 1 ? " – ett prisförslag väntar" : medForslag > 1 ? ` – ${medForslag} prisförslag väntar` : "");
   const html = byggHtml({ mobler, summor: mobler.map((m) => summaFor(m.statistik)), jamfor, dagar, kanaler, profilUrl: lank, fornamn, avregistreraUrl: avreg, nu, forslag });
   const headers = avregistreringsHuvuden(avreg);

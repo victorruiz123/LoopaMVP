@@ -49,12 +49,12 @@ const brev = (to: string, kind: string) => ({ to, subject: "S", body: "B", kind 
 
 test("en kund får ett brev — sedan inget mer på fyra dagar, vilken sort det än är", async () => {
   const { skickat, sender: s } = falsk();
-  await s.send(brev("kund1@loopa-prov.se", "statistikbrev"));
-  for (const sort of ["puls", "match", "statistikbrev", "tomning", "fornyelse", "deadline", "fortur", "efterlysning-tips"]) {
+  await s.send(brev("kund1@loopa-prov.se", "match"));
+  for (const sort of ["puls", "match", "tomning", "fornyelse", "deadline", "fortur", "efterlysning-tips"]) {
     await assert.rejects(s.send(brev("kund1@loopa-prov.se", sort)), { name: "KundbrevTaket" }, sort);
   }
   await assert.rejects(s.send(brev("KUND1@loopa-prov.se ", "puls")), { name: "KundbrevTaket" }, "samma adress med andra bokstäver");
-  assert.deepEqual(skickat, ["statistikbrev:kund1@loopa-prov.se"]);
+  assert.deepEqual(skickat, ["match:kund1@loopa-prov.se"]);
 });
 
 test("efter fyra dagar går nästa brev", async () => {
@@ -67,7 +67,7 @@ test("efter fyra dagar går nästa brev", async () => {
 
 test("två utskick samma ögonblick ger ändå bara ett brev", async () => {
   const { skickat, sender: s } = falsk();
-  const svar = await Promise.allSettled([s.send(brev("kund3@loopa-prov.se", "puls")), s.send(brev("kund3@loopa-prov.se", "statistikbrev"))]);
+  const svar = await Promise.allSettled([s.send(brev("kund3@loopa-prov.se", "puls")), s.send(brev("kund3@loopa-prov.se", "match"))]);
   assert.equal(skickat.length, 1);
   assert.equal(svar.filter((r) => r.status === "rejected").length, 1);
 });
@@ -75,17 +75,17 @@ test("två utskick samma ögonblick ger ändå bara ett brev", async () => {
 test("teamets brev, kvitton och prov räknas inte — och stoppas inte", async () => {
   const { skickat, sender: s } = falsk();
   const adress = "kund4@loopa-prov.se";
-  await s.send(brev(adress, "statistikbrev"));
-  for (const sort of ["robothalsa", "pris", "granskning", "tradera-fraga", "ops-kop", "kop-bekraftelse", "saljare-sald", "utbetalning", "statistikbrev-prov"]) {
+  await s.send(brev(adress, "puls"));
+  for (const sort of ["statistikbrev", "robothalsa", "pris", "granskning", "tradera-fraga", "ops-kop", "kop-bekraftelse", "saljare-sald", "utbetalning", "statistikbrev-prov"]) {
     await s.send(brev(adress, sort));
   }
-  assert.equal(skickat.length, 10);
+  assert.equal(skickat.length, 11);
 });
 
 test("varje brevsort i koden är antingen kundbrev eller uttryckligen undantagen", () => {
   // En ny sort ska inte smita förbi taket — och ett nytt adminbrev ska inte fastna i det utan att
   // någon bestämt det. Listan nedan är kundbreven; ändras den, ändra beslutet medvetet.
-  const kundbrev = new Set(["deadline", "efterlysning-tips", "fornyelse", "fortur", "match", "puls", "statistikbrev", "tomning"]);
+  const kundbrev = new Set(["deadline", "efterlysning-tips", "fornyelse", "fortur", "match", "puls", "tomning"]);
   const rot = path.join(import.meta.dirname, "..", "server", "src");
   const sorter = new Set<string>();
   const las = (dir: string) => {
