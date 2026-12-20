@@ -25,7 +25,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import type { BrowserContext, Page } from "playwright";
 import { adImages, adTitle, composeAd, renderAdPlain, resolveAdPrice } from "../../adContent.js";
-import { annonsensFrakt, prisMedHemleverans } from "../../hemleverans.js";
+import { annonsensFrakt } from "../../hemleverans.js";
 import { armPriceLadder, nyttKanalPris } from "../../priceLadder.js";
 import { kategoriMedRattelse, medRattelser } from "../../butik/overrides.js";
 import { jobToProduct } from "../../butik/normalize.js";
@@ -45,7 +45,7 @@ import {
 } from "./blocket.js";
 import { ensureSession, goAndSettle, handleBankID, openTorgetForm, reopenTorgetForm, saveSessionIfReal, startBrowser, ON_FORM } from "./browser.js";
 import { MAX_STEPS, nyttSteg, type Logga } from "./diag.js";
-import { saljarensPostnummer } from "./saljare.js";
+import { saljarensOrt, saljarensPostnummer } from "./saljare.js";
 import { markeraUpptagen } from "./vakt.js";
 import {
   chooseRadio,
@@ -75,17 +75,16 @@ export interface BlocketPublishPlan {
   loopaId: string;
   category: BlocketCategory;
   /**
-   * Priset som ska STÅ I ANNONSEN: möbeln plus hemleveransen, samma tal som Tradera-annonsen bär.
-   *
-   * Kanalerna bar olika pris så länge Blocket var en väg för säljaren att sälja själv. Den vägen är
-   * borta: annonsen ligger på ett Loopa-konto, Loopa kör hem möbeln, och då ska priset vara
-   * detsamma. En köpare som ser samma möbel på två ställen till två priser litar inte på någotdera.
+   * Priset som ska STÅ I ANNONSEN: möbeln, utan frakt (sedan 2026-12-20), samma tal som Tradera-annonsen
+   * bär. Frakten står i texten: "Hämtas i … eller fraktas för 600 kr" (hemleverans.ts `blocketFraktIPris`).
    */
   price: number;
   /** Möbeln utan frakt. Prisstegen räknar i de här kronorna — se hemleverans.ts. */
   itemPrice: number;
-  /** Fraktens andel av `price`, utskriven så att gränssnittet slipper känna till beloppet. */
+  /** Fraktens belopp, som texten skriver ut. Ingår inte i `price`. */
   shippingSek: number;
+  /** Orten möbeln hämtas i (saljare.ts `saljarensOrt`). Null = texten säger "Hämtas" utan plats. */
+  hamtOrt: string | null;
   priceSource: "seller" | "condition" | "listing";
   /** Loopas skicksträng. Översätts till Blockets etiketter först i formuläret. */
   condition: string | null;
@@ -174,12 +173,11 @@ export async function planBlocketPublish(rajob: ConditionJob): Promise<BlocketRe
       title: blocketRubrik(title),
       loopaId: loopaIdFor(job.id),
       category: blocketCategoryFor(product.categorySlug, title),
-      // Möbeln PLUS hemleveransen, samma tal som Tradera-annonsen bär. Prisstegen räknar i
-      // möbelkronor och frakten läggs på vid gränsen — se hemleverans.ts för varför de två aldrig
-      // slås ihop tidigare än här.
-      price: prisMedHemleverans(price.value, shipping),
+      // Bara möbeln: frakten står i texten sedan 2026-12-20 (hemleverans.ts `blocketFraktIPris`).
+      price: Math.round(price.value),
       itemPrice: price.value,
       shippingSek: shipping,
+      hamtOrt: await saljarensOrt(rajob),
       priceSource: price.source,
       condition: result.grade ? BLOCKET_CONDITION[result.grade.grade] : null,
       measurements: measurementsFrom(product.dimensions),
@@ -209,7 +207,7 @@ export interface BlocketPaket {
   rubrik: string;
   /** Rubriken före kapningen, så att den som lägger annonsen ser vad som föll bort. */
   rubrikHel: string;
-  /** Priset i annonsen: möbeln plus hemleveransen. Null = inget pris att sätta. */
+  /** Priset i annonsen: bara möbeln, frakten står i texten. Null = inget pris att sätta. */
   pris: number | null;
   prisMobel: number | null;
   frakt: number;
@@ -238,6 +236,7 @@ export async function blocketPaket(rajob: ConditionJob): Promise<BlocketPaket | 
   const postnummer = await saljarensPostnummer(rajob).catch(() => null);
   const grade = job.result.grade?.grade ?? null;
   const frakt = annonsensFrakt(job, await kategoriMedRattelse(job));
+  const ort = await saljarensOrt(rajob);
 
   const saknas: string[] = [];
   if (!rubrikHel) saknas.push("rubrik");
@@ -248,7 +247,7 @@ export async function blocketPaket(rajob: ConditionJob): Promise<BlocketPaket | 
   return {
     rubrik: blocketRubrik(rubrikHel),
     rubrikHel,
-    pris: pris ? prisMedHemleverans(pris.value, frakt) : null,
+    pris: pris ? Math.round(pris.value) : null,
     prisMobel: pris?.value ?? null,
     frakt,
     kategori: blocketCategoryFor(product?.categorySlug ?? null, rubrikHel),
@@ -258,7 +257,7 @@ export async function blocketPaket(rajob: ConditionJob): Promise<BlocketPaket | 
     farg: product?.color ?? null,
     material: product?.material ?? null,
     postnummer,
-    beskrivning: buildBlocketDescription(job, frakt),
+    beskrivning: buildBlocketDescription(job, frakt, { ort }),
     bilder: bilder.map((b) => ({ id: b.id, etikett: b.viewLabel })),
     maxBilder: MAX_BLOCKET_IMAGES,
     saknas,
@@ -623,10 +622,10 @@ export async function runBlocketPublish(jobId: string): Promise<void> {
     // riktiga jobbet, medan beskrivningen ska byggas ur den rättade kopian.
     const annons = await medRattelser(job);
     // SAMMA ANNONS SOM PÅ TRADERA, ord för ord. Loopa säljer möbeln och kör hem den på båda
-    // kanalerna — annonsen ligger på ett Loopa-konto, och hemleveransen är redan inräknad i priset
-    // (se `prisMedHemleverans`). Två olika löften om samma möbel vore det verkliga felet: en köpare
+    // kanalerna — annonsen ligger på ett Loopa-konto, och frakten står utanför priset på båda
+    // (hemleverans.ts). Två olika löften om samma möbel vore det verkliga felet: en köpare
     // som jämför de två annonserna ska se samma pris och samma leverans.
-    const description = buildBlocketDescription(annons, plan.shippingSek);
+    const description = buildBlocketDescription(annons, plan.shippingSek, { ort: plan.hamtOrt });
     const files = await imagePaths(job);
 
     logga(plan.dryRun ? "Startar TORRKÖRNING — sista knappen trycks inte" : "Startar SKARP publicering", "running", {
@@ -666,6 +665,7 @@ export async function runBlocketPublish(jobId: string): Promise<void> {
       publishedAt: result.status === "published" ? new Date().toISOString() : null,
       steps: [...steps],
       shippingSek: result.status === "published" ? plan.shippingSek : (current.shippingSek ?? null),
+      fraktUtanfor: result.status === "published" ? true : current.fraktUtanfor,
       // Kanalens kvitto: Blocket ligger på möbelpriset annonsen gick ut med. Det är mot det stegen
       // mäter om Blocket hänger med nästa vecka (priceLadder.ts synkaKanaler, blocket/pris.ts).
       pris: result.status === "published" ? nyttKanalPris(plan.itemPrice, "publicering") : (current.pris ?? null),
@@ -726,7 +726,7 @@ export async function forberedBlocketPublicering(jobId: string): Promise<{ paket
   const readiness = await planBlocketPublish(job);
   if (!readiness.ok) throw new Error(readiness.reason);
   const plan = { ...readiness.plan, dryRun: true };
-  const description = buildBlocketDescription(await medRattelser(job), plan.shippingSek);
+  const description = buildBlocketDescription(await medRattelser(job), plan.shippingSek, { ort: plan.hamtOrt });
   const files = await imagePaths(job);
 
   let session: Awaited<ReturnType<typeof startBrowser>> | null = null;
@@ -771,7 +771,7 @@ export async function slutforBlocketPublicering(jobId: string, paketUrl: string)
     const readiness = await planBlocketPublish(job);
     if (!readiness.ok) throw new Error(readiness.reason);
     const plan = readiness.plan;
-    const description = buildBlocketDescription(await medRattelser(job), plan.shippingSek);
+    const description = buildBlocketDescription(await medRattelser(job), plan.shippingSek, { ort: plan.hamtOrt });
     session = await startBrowser();
     await ensureSession(session.page, logga);
     const result = await publiceraForberedd(session.page, session.context, paketUrl, logga);
@@ -786,6 +786,7 @@ export async function slutforBlocketPublicering(jobId: string, paketUrl: string)
       publishedAt: new Date().toISOString(),
       steps: [...steps],
       shippingSek: plan.shippingSek,
+      fraktUtanfor: true,
       pris: nyttKanalPris(plan.itemPrice, "publicering"),
       innehall: blocketInnehall(plan, description),
     }));
@@ -943,7 +944,7 @@ async function pickCondition(page: Page, condition: string | null, logga: Logga)
  * Annonstexten för Blocket. Motsvarigheten till `buildDescription` i tradera/publish.ts.
  *
  * SAMMA LÖFTEN SOM TRADERA, och det är själva poängen: Loopa säljer möbeln och kör hem den på båda
- * kanalerna, hemleveransen är inräknad i priset på båda, och en köpare som jämför de två annonserna
+ * kanalerna, frakten står utanför priset på båda, och en köpare som jämför de två annonserna
  * ska hitta samma löften. Skillnaden är renderingsformen — Tradera tar HTML, Blockets
  * beskrivningsfält är en textarea.
  *
@@ -956,10 +957,27 @@ async function pickCondition(page: Page, condition: string | null, logga: Logga)
  * Egen funktion och inte en rad inuti körningen, så att pariteten går att PRÖVA utan att starta en
  * webbläsare (tests/traderaListing.test.ts).
  */
-export function buildBlocketDescription(job: ConditionJob, shippingSek?: number): string {
+export function buildBlocketDescription(
+  job: ConditionJob,
+  shippingSek?: number,
+  frakt: { ort?: string | null; iPris?: boolean } = {},
+): string {
   // Inte Loopa: annonser som nämnde Loopa nekades av Blocket (se `namnaLoopa` i adContent.ts).
   // `utanLoopa` tar det som ändå slinker med — en handskriven text eller generatorns beskrivning.
-  return utanLoopa(renderAdPlain(composeAd(job, { delivery: true, loopaSells: true, infoPage: false, namnaLoopa: false, shippingSek })));
+  // Frakten utanför priset sedan 2026-12-20; `iPris` bara för en äldre annons som inte ställts om än.
+  return utanLoopa(
+    renderAdPlain(
+      composeAd(job, {
+        delivery: true,
+        loopaSells: true,
+        infoPage: false,
+        namnaLoopa: false,
+        shippingSek,
+        fraktUtanforPris: !frakt.iPris,
+        hamtOrt: frakt.ort ?? null,
+      }),
+    ),
+  );
 }
 
 /**

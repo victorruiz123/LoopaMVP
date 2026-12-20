@@ -31,6 +31,7 @@ import {
   capTitle,
   blocketRubrik,
   RUBRIK_TILLAGG,
+  gammalBlocketRubrik,
   TITLE_MAX,
   conditionOptions,
   measurementsFrom,
@@ -121,17 +122,22 @@ test("en kapad rubrik slutar inte på ett hängande småord", () => {
   assert.equal(capTitle("Bord i ek med"), "Bord i ek med");
 });
 
-test("Blocket-rubriken slutar på att hemleveransen ingår, och ryms i 50 tecken", () => {
-  assert.equal(blocketRubrik("IKEA Ektorp fåtölj i fint skick"), "IKEA Ektorp fåtölj i fint skick, inkl. hemleverans");
-  assert.equal(blocketRubrik("Piranha Attack V2 Cloth Edition Gamingstol – Grå"), "Piranha Attack V2 Cloth Edition, inkl. hemleverans");
-  assert.equal(blocketRubrik("3-sitssoffa Bergholm från SoffaDirekt i ljusklädsel"), "3-sitssoffa Bergholm, inkl. hemleverans");
-  assert.equal(blocketRubrik("IKEA Strandmon"), "IKEA Strandmon, inkl. hemleverans");
+test("Blocket-rubriken bär inget leveranstillägg sedan 2026-12-20, och ryms i 50 tecken", () => {
+  assert.equal(blocketRubrik("IKEA Ektorp fåtölj i fint skick"), "IKEA Ektorp fåtölj i fint skick");
+  assert.equal(blocketRubrik("IKEA Strandmon"), "IKEA Strandmon");
+  // Ett gammalt tillägg som följt med tas bort.
+  assert.equal(blocketRubrik("IKEA Strandmon, inkl. hemleverans"), "IKEA Strandmon");
   for (const t of ["Mio Remo matbord med marmormönstrad skiva", "Svenska hem Eton 3-sitssoffa i konjaksläder", "x".repeat(80)]) {
     assert.ok(blocketRubrik(t).length <= TITLE_MAX, t);
-    assert.ok(blocketRubrik(t).endsWith(RUBRIK_TILLAGG), t);
+    assert.ok(!blocketRubrik(t).endsWith(RUBRIK_TILLAGG), t);
   }
-  // Står leveransen redan i rubriken läggs ingenting till.
-  assert.equal(blocketRubrik("Soffa med fri frakt"), "Soffa med fri frakt");
+});
+
+test("en äldre annons rubrik (frakten i priset) räknas fram med tillägget, för rubrikvakterna", () => {
+  assert.equal(gammalBlocketRubrik("IKEA Ektorp fåtölj i fint skick"), "IKEA Ektorp fåtölj i fint skick, inkl. hemleverans");
+  assert.equal(gammalBlocketRubrik("Piranha Attack V2 Cloth Edition Gamingstol – Grå"), "Piranha Attack V2 Cloth Edition, inkl. hemleverans");
+  assert.equal(gammalBlocketRubrik("3-sitssoffa Bergholm från SoffaDirekt i ljusklädsel"), "3-sitssoffa Bergholm, inkl. hemleverans");
+  assert.ok(gammalBlocketRubrik("x".repeat(80)).length <= TITLE_MAX);
 });
 
 test("rubriken som kapas precis vid ett ordslut behåller sista ordet", () => {

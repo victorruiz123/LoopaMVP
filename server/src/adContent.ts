@@ -42,8 +42,8 @@ export interface AdOptions {
   /**
    * Om leveransstycket ska stå med.
    *
-   * Sant på BÅDA marknadsplatserna. Annonsen ligger på ett Loopa-konto, Loopa bokar budfirman efter
-   * köpet, och hemleveransen är inräknad i priset som står — så texten kan lova den.
+   * Sant på BÅDA marknadsplatserna. Annonsen ligger på ett Loopa-konto och Loopa bokar budfirman efter
+   * köpet. Hur frakten står mot priset avgör `fraktIKassan` och `fraktUtanforPris`.
    *
    * Flaggan finns kvar trots att båda kanalerna säger sant, och det är med flit: den dag en annons
    * går ut i någon annans namn — en säljare som lägger upp själv — är löftet om hemleverans något de
@@ -84,6 +84,14 @@ export interface AdOptions {
    * annonser publicerade från 2026-11-19 (hemleverans.ts `traderaFraktSeparat`). Osatt = ingår.
    */
   fraktIKassan?: boolean;
+  /**
+   * Sant = priset är bara möbeln, och texten säger att möbeln hämtas hos säljaren eller fraktas för
+   * `shippingSek` (Blocket sedan 2026-12-20, hemleverans.ts `blocketFraktIPris`). Osatt = frakten ingår
+   * i priset, som på en Blocket-annons från före det. Går före `fraktIKassan`.
+   */
+  fraktUtanforPris?: boolean;
+  /** Orten möbeln hämtas i (blocket/saljare.ts `saljarensOrt`). Null = texten säger "Hämtas" utan plats. */
+  hamtOrt?: string | null;
   /**
    * Om texten får nämna Loopa. Osatt = ja.
    *
@@ -393,7 +401,12 @@ export function composeAd(job: ConditionJob, options: AdOptions): AdBlock[] {
      * — sista meningen gör det rakt ut.
      */
     const frakt = options.shippingSek ?? annonsensFrakt(job, categorySlugOf(job));
-    if (options.fraktIKassan) {
+    if (options.fraktUtanforPris) {
+      // Blocket från 2026-12-20: priset är möbeln, köparen väljer att hämta själv eller få den fraktad.
+      const [rubrik, text] = hamtaEllerFrakt(options.hamtOrt ?? null, frakt);
+      blocks.push(paragraph([{ text: rubrik, strong: true }]));
+      blocks.push(paragraph([{ text }]));
+    } else if (options.fraktIKassan) {
       // Tradera från 2026-11-19: priset är möbeln, leveransen är Traderas fraktkostnad i kassan.
       blocks.push(paragraph([{ text: `Hemleverans ${frakt} kr tillkommer i kassan.`, strong: true }]));
       blocks.push(
@@ -473,6 +486,22 @@ export function composeAd(job: ConditionJob, options: AdOptions): AdBlock[] {
   }
 
   return blocks;
+}
+
+/**
+ * Hämtning eller frakt, i två meningar: rubriken och förklaringen. Samma ord på Blocket och Facebook.
+ *
+ * Priset gäller möbeln och frakten står UTANFÖR det (beslut 2026-12-20): "Hämtas i Solna eller fraktas
+ * för 600 kr." Orten är säljarens, aldrig adressen — den får köparen efter köpet. Utan känd ort står
+ * bara "Hämtas", hellre än en gissad plats.
+ */
+export function hamtaEllerFrakt(ort: string | null, frakt: number): [rubrik: string, text: string] {
+  const kr = `${new Intl.NumberFormat("sv-SE").format(frakt)} kr`;
+  return [
+    `${ort ? `Hämtas i ${ort}` : "Hämtas"} eller fraktas för ${kr}.`,
+    `Du kan hämta möbeln själv${ort ? ` i ${ort}` : ""}, eller få den hemkörd av en budfirma för ${kr} — då väljer du ` +
+      "leveranstid via SMS. Frakten ingår inte i priset.",
+  ];
 }
 
 /**

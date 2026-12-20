@@ -228,7 +228,7 @@ test("C. ett trasigt Facebook-lager hindrar varken butiken eller planen", async 
 
 // ─── D. Priset ──────────────────────────────────────────────────────────────
 
-test("D. Facebook bär möbeln plus hemleveransen; Tradera bär möbeln plus hemleveransen; adminens pris följer med", async () => {
+test("D. Facebook bär bara möbeln (frakten i texten); Tradera bär möbeln plus hemleveransen; adminens pris följer med", async () => {
   const job3 = skrivJobb(JOBS, { id: "dddddddd-2222-4333-8444-555555555555", price: 2000 });
   // Prisstegen är sanningen när den finns: säljarens spann, sänkt vecka för vecka, i MÖBELKRONOR.
   job3.priceLadder = { startPrice: 1200, floorPrice: 800, weeklyDropPct: 0.15, currentPrice: 1000, nextDropAt: null, drops: [], floorReachedAt: null, lastError: null, chosenAt: NU.toISOString(), listingMode: "fixed" };
@@ -237,14 +237,15 @@ test("D. Facebook bär möbeln plus hemleveransen; Tradera bär möbeln plus hem
   const fb = await facebookListingFor(job3);
   assert.ok(fb.ok);
   if (!fb.ok) return;
-  assert.equal(fb.listing.price, 1700, "prisstegens nuvarande pris (inte prismotorns 2 000) + 700 kr leverans");
+  assert.equal(fb.listing.price, 1000, "prisstegens nuvarande pris (inte prismotorns 2 000), utan frakt");
   // Fixturen är en soffa: sofffrakten, 700 kr (delivery.ts fraktFor).
   assert.equal(fb.listing.deliveryFeeSek, 700, "kassans fraktavgift — samma tal som produktsidan visar");
   const mp = marketplaceCopy(fb.listing);
-  assert.match(mp.description, /Pris: 1\s700 kr/);
-  assert.match(mp.description, /Hemleverans i Stockholm ingår i priset\.$/m);
+  assert.match(mp.description, /Pris: 1\s000 kr/);
+  assert.match(mp.description, /^Hämtas eller fraktas för 700 kr\. Frakten ingår inte i priset\.$/m);
   assert.ok(!/Loopa/.test(mp.description), "ingen hänvisning till Loopa i Marketplace-beskrivningen");
-  assert.match(groupPostCopy(fb.listing), /möbeln 1\s000 kr \+ hemleverans 700 kr/, "textinlägget länkar till Loopa och visar uppdelningen");
+  assert.match(groupPostCopy(fb.listing), /säljes – 1\s000 kr\n/, "textinlägget: möbelpriset, inget tillägg");
+  assert.doesNotMatch(groupPostCopy(fb.listing), /Gratis Frakt|ingår i priset\./);
 
   const tradera = await planTraderaPublish(job3);
   assert.ok(tradera.ok, tradera.ok ? "" : tradera.reason);
@@ -254,12 +255,12 @@ test("D. Facebook bär möbeln plus hemleveransen; Tradera bär möbeln plus hem
   assert.equal(tradera.plan.shippingSek, 700);
   const produkt = await productById(loopaIdFor(job3.id));
   // Produktsidan (butik/normalize.ts priceOf) och Facebook läser samma tal.
-  assert.equal((produkt?.priceSek ?? 1000) + 700, fb.listing.price);
+  assert.equal(produkt?.priceSek ?? 1000, fb.listing.price);
 
   // Adminens pris i panelen flyttar stegen — och därmed Facebook, utan egen räkning.
   await andraAnnons(loopaIdFor(job3.id), { prisNu: 900 }, "admin-1");
   const efter = await facebookListingFor((await getJob(job3.id))!);
-  assert.ok(efter.ok && efter.listing.price === 1600, "Facebook följer adminens pris");
+  assert.ok(efter.ok && efter.listing.price === 900, "Facebook följer adminens pris");
 });
 
 // ─── H–K. Den sålda möbelns sida ────────────────────────────────────────────

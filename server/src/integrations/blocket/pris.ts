@@ -57,7 +57,8 @@ import { ensureSession, goAndSettle, handleBankID, isLoggedOut, saveSessionIfRea
 import { clickFirstVisible, dismissCookieBanner, dismissModal, fillByLabel, fillBySelector, pageHasText } from "./form.js";
 import { nyttSteg, type Logga } from "./diag.js";
 import { arUpptagen, markeraUpptagen } from "./vakt.js";
-import { blocketRubrik } from "./mapping.js";
+import { blocketRubrik, gammalBlocketRubrik } from "./mapping.js";
+import { blocketFraktIPris } from "../../hemleverans.js";
 import { adTitle } from "../../adContent.js";
 import { persist } from "../../jobStore.js";
 import type { FlyttUtfall } from "../../priceLadder.js";
@@ -115,7 +116,7 @@ export interface BlocketPrisInput {
   adUrl: string;
   /** Rubriken som den står på Blocket — det formuläret vaktas mot. */
   title: string;
-  /** ANNONSPRISET: möbeln plus hemleveransen. */
+  /** ANNONSPRISET: möbeln, plus hemleveransen bara på en äldre annons (hemleverans.ts `blocketFraktIPris`). */
   price: number;
   /** Sant = fyll i, spara inte. */
   dryRun: boolean;
@@ -397,6 +398,26 @@ export async function viaMinaAnnonser(page: Page, id: string | null, title: stri
  * fel, det är ett besked till panelen och ett brev till admin. Kastar bara när roboten faktiskt
  * försökte och misslyckades; då försöker stegen igen om sex timmar.
  */
+/**
+ * Annonsens läge på ägarsidan: "Aktiv", "Granskas", "Nekad" … Null när det inte gick att läsa.
+ * Samma läsning som verifieringen efter en prisändring.
+ */
+export async function lasLage(page: Page, id: string | null): Promise<string | null> {
+  if (!id) return null;
+  await goAndSettle(page, `${blocketBaseUrl()}/my-items/details/${id}`);
+  await dismissModal(page);
+  const text = (await page.locator("main").first().innerText({ timeout: 4000 }).catch(() => "")).replace(/\s+/g, " ");
+  return text.match(/(Aktiv|Granskas|Nekad|Utkast|Utlöpt|Dold)(?![a-zåäö])/)?.[1] ?? null;
+}
+
+/**
+ * Rubriken annonsen BÄR på Blocket nu — det rubrikvakten ska jämföra mot. Det som gick upp eller senast
+ * redigerades i första hand; annars den rubrik annonsens sort fick (med tillägget på en äldre annons).
+ */
+export function rubrikPaBlocket(job: ConditionJob): string {
+  return job.blocket?.innehall?.rubrik || (blocketFraktIPris(job) ? gammalBlocketRubrik(adTitle(job)) : blocketRubrik(adTitle(job)));
+}
+
 export async function flyttaBlocketPris(job: ConditionJob, annonspris: number): Promise<FlyttUtfall> {
   const pub = job.blocket;
   const manuell = (skal: string): FlyttUtfall => ({ status: "manuell", skal });
@@ -445,7 +466,7 @@ export async function flyttaBlocketPris(job: ConditionJob, annonspris: number): 
     await driveBlocketPriceChange(
       session.page,
       session.context,
-      { adUrl: pub.url, title: blocketRubrik(adTitle(job)), price: annonspris, dryRun: false },
+      { adUrl: pub.url, title: rubrikPaBlocket(job), price: annonspris, dryRun: false },
       logga,
     );
     if (await saveSessionIfReal(session.context).catch(() => false)) logga("Sessionen sparades om", "ok", {});

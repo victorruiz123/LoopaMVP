@@ -155,7 +155,7 @@ test("HELA VÄGEN, ja till sänkning: veckovarvet sänker direkt och Blocket lä
   assert.equal(job.priceLadder!.currentPrice, 2040, "priset sänktes");
   assert.equal(job.priceLadder!.drops.length, 1);
   assert.deepEqual({ from: job.priceLadder!.drops[0].from, to: job.priceLadder!.drops[0].to }, { from: 2400, to: 2040 });
-  assert.equal(attrapp.lage.formular?.pris, String(2040 + FRAKT), "Blocket fick det nya priset");
+  assert.equal(attrapp.lage.formular?.pris, "2040", "Blocket fick det nya priset (bara möbeln sedan 2026-12-20)");
   assert.equal(attrapp.lage.publicerad, true);
   assert.equal(job.blocket!.pris!.bekraftat, 2040);
   assert.deepEqual(post.nere, []);

@@ -22,7 +22,9 @@ import { ensureSession, goAndSettle, handleBankID, isLoggedOut, saveSessionIfRea
 import { clickFirstVisible, dismissCookieBanner, dismissModal, fillByLabel, fillDescription } from "./form.js";
 import { nyttSteg, type Logga } from "./diag.js";
 import { arUpptagen, markeraUpptagen } from "./vakt.js";
-import { blocketRubrik, capTitle } from "./mapping.js";
+import { blocketRubrik, capTitle, gammalBlocketRubrik } from "./mapping.js";
+import { blocketFraktIPris } from "../../hemleverans.js";
+import { lasLage } from "./pris.js";
 import { adIdFromUrl, annonsenArAktiv, BlocketAnnonsInteAktiv, felText, lasRubrik, redigeringsformularet, rubrikStammer, viaMinaAnnonser } from "./pris.js";
 import { blocketInnehall, buildBlocketDescription, planBlocketPublish, utanLoopa } from "./publish.js";
 import { adTitle } from "../../adContent.js";
@@ -42,7 +44,17 @@ export function blocketRedigeringSkarp(): boolean {
  * `opts.skarp` sätter Spara för just det här anropet — adminens provkörning (provRedigering.ts), där
  * en människa uttryckligen bett om en skarp ändring av en enda annons. Utan det gäller brytaren.
  */
-export async function redigeraBlocketAnnons(job: ConditionJob, visning?: Visning, opts: { skarp?: boolean } = {}): Promise<KanalUtfall> {
+/**
+ * `opts.fraktombyte`: ställ om en äldre annons till frakt utanför priset (fraktombyte.ts). Rubriken
+ * tappar tillägget, texten byts till "Hämtas i … eller fraktas för …", och PRISET sätts till möbelns —
+ * i samma Spara, så att annonsen aldrig visar det nya priset med det gamla löftet eller tvärtom.
+ * Efter ett lyckat Spara bär publiceringen `fraktUtanfor` och läget på Mina annonser (`lage`).
+ */
+export async function redigeraBlocketAnnons(
+  job: ConditionJob,
+  visning?: Visning,
+  opts: { skarp?: boolean; fraktombyte?: { pris: number } } = {},
+): Promise<KanalUtfall & { lage?: string | null }> {
   const pub = job.blocket;
   const manuell = (detalj: string): KanalUtfall => ({ status: "manuell", detalj });
   if (!pub || pub.status !== "published") return { status: "ej_uppe", detalj: "Ligger inte uppe på Blocket." };
@@ -57,12 +69,16 @@ export async function redigeraBlocketAnnons(job: ConditionJob, visning?: Visning
   const annons = await medRattelser(job);
   // Frakten annonsen GICK UT med, inte dagens taxa: den är inbakad i priset som står på Blocket.
   const frakt = pub.shippingSek ?? plan.plan.shippingSek;
-  const beskrivning = utanLoopa(buildBlocketDescription(annons, frakt) + (visning?.tillagg ? `\n\n${visning.tillagg}` : ""));
-  const nytt = blocketInnehall(plan.plan, beskrivning);
+  // En äldre annons som inte ställs om nu behåller sitt löfte — frakten är inbakad i priset som står.
+  const iPris = blocketFraktIPris(job) && !opts.fraktombyte;
+  const beskrivning = utanLoopa(
+    buildBlocketDescription(annons, frakt, { ort: plan.plan.hamtOrt, iPris }) + (visning?.tillagg ? `\n\n${visning.tillagg}` : ""),
+  );
+  const nytt = blocketInnehall(iPris ? { ...plan.plan, title: gammalBlocketRubrik(adTitle(annons)) } : plan.plan, beskrivning);
   const fore = pub.innehall ?? null;
   // Står det redan så på Blocket öppnas ingen webbläsare. Utan ögonblicksbild (äldre annonser) vet vi
   // inte vad som står där, och då redigeras den.
-  if (!visning && fore && JSON.stringify(fore) === JSON.stringify(nytt)) {
+  if (!visning && !opts.fraktombyte && fore && JSON.stringify(fore) === JSON.stringify(nytt)) {
     return { status: "oforandrad", detalj: "Blocket-annonsen visar redan det här." };
   }
   if (arUpptagen()) return { status: "senare", detalj: "En annan Blocket-körning pågår." };
@@ -106,7 +122,7 @@ export async function redigeraBlocketAnnons(job: ConditionJob, visning?: Visning
     // är ju rubriken som kan vara det som ändrats.
     const rubrikPaBlocket = fore?.rubrik ?? capTitle(adTitle(job));
     // Den gamla rubriken utan tillägg också: annonser som gick upp före RUBRIK_TILLAGG bär den.
-    const kandidater = [...new Set([rubrikPaBlocket, plan.plan.title, blocketRubrik(adTitle(job)), capTitle(adTitle(job))])];
+    const kandidater = [...new Set([rubrikPaBlocket, plan.plan.title, blocketRubrik(adTitle(job)), gammalBlocketRubrik(adTitle(job)), capTitle(adTitle(job))])];
     if (!vag) vag = await viaMinaAnnonser(page, id, rubrikPaBlocket, pub.url, logga);
     if (!vag) throw new Error(`Hittade ingen redigering för annonsen${id ? ` ${id}` : ""}.`);
 
@@ -142,6 +158,12 @@ export async function redigeraBlocketAnnons(job: ConditionJob, visning?: Visning
       } catch {
         logga("Postnumret gick inte att fylla i", "warning", { varde: nytt.postnummer });
       }
+    }
+
+    if (opts.fraktombyte) {
+      // Samma fält och samma reservväg som prisroboten (pris.ts driveBlocketPriceChange).
+      await fillByLabel(page, "Pris", opts.fraktombyte.pris, { timeout: 8000, exact: true });
+      logga(`Pris: ${opts.fraktombyte.pris} kr (frakten utanför priset)`, "ok", {});
     }
 
     const hur = await fillDescription(page, beskrivning);
@@ -183,6 +205,12 @@ export async function redigeraBlocketAnnons(job: ConditionJob, visning?: Visning
     pub.innehall = nytt;
     await handleBankID(page, session.context, logga);
     if (await saveSessionIfReal(session.context).catch(() => false)) logga("Sessionen sparades om", "ok", {});
+    if (opts.fraktombyte) {
+      pub.fraktUtanfor = true;
+      const lage = await lasLage(page, id).catch(() => null);
+      logga(`Frakten står nu utanför priset${lage ? ` (annonsen är ${lage.toLowerCase()})` : ""}`, "ok", { lage });
+      return { status: "klar", detalj: "Rubriken, beskrivningen och priset är omställda på Blocket.", lage };
+    }
     return { status: "klar", detalj: "Rubriken, beskrivningen och måtten är uppdaterade på Blocket." };
   } catch (err) {
     if (err instanceof BlocketAnnonsInteAktiv) return manuell(err.message);

@@ -22,7 +22,6 @@ const { skrivJobb } = await import("./facebookFixtur.js");
 const { facebookListingFor, marketplaceCopy, groupPostCopy, shortDescription, capTitle, canonicalListingUrl, marketplaceCategoryCandidates, marketplaceConditionCandidates, MAX_FACEBOOK_IMAGES, formatSek } =
   await import("../server/src/integrations/facebook/mapping.js");
 const { loopaIdFor } = await import("../server/src/loopaId.js");
-const { prisMedHemleverans } = await import("../server/src/hemleverans.js");
 const overrides = await import("../server/src/butik/overrides.js");
 
 const JOBS = process.env.LOOPA_JOBS_DIR;
@@ -34,7 +33,8 @@ test("annonsen byggs ur produktsidans projektion: titel, möbelpris, skick, uppm
   if (!r.ok) return;
   const l = r.listing;
   assert.equal(l.loopaId, loopaIdFor(job.id));
-  assert.equal(l.price, prisMedHemleverans(6500, 700), "möbeln plus hemleveransen, som Blocket");
+  assert.equal(l.price, 6500, "bara möbeln sedan 2026-12-20 — frakten står i texten");
+  assert.equal(l.deliveryFeeSek, 700);
   assert.equal(l.conditionLabel, "Mycket gott skick");
   assert.equal(l.grade, "B");
   assert.equal(l.brand, "Sweef");
@@ -54,13 +54,15 @@ test("Marketplace-texten bär skick, pris, mått, uppmaningen och adressen — r
   if (!r.ok) return;
   const copy = marketplaceCopy(r.listing);
   assert.ok(copy.title.length <= 99);
-  assert.equal(copy.title, "Sweef Cloud 3-sits soffa i grå sammet (Gratis Frakt)");
+  assert.equal(copy.title, "Sweef Cloud 3-sits soffa i grå sammet", "inget leveranstillägg i rubriken");
   assert.ok(!/hemleverans/i.test(marketplaceCopy({ ...r.listing, deliveryFeeSek: null }).title), "inget löfte utan hemleverans");
   assert.match(copy.description, /Skick: Mycket gott skick/);
-  assert.match(copy.description, /Pris: 7.200 kr/);
+  assert.match(copy.description, /Pris: 6.500 kr/);
+  assert.match(copy.description, /^Hämtas eller fraktas för 700 kr\. Frakten ingår inte i priset\.$/m);
+  assert.ok(!/fraktas/.test(marketplaceCopy({ ...r.listing, deliveryFeeSek: null }).description), "ingen frakt utan hemleverans");
   assert.match(copy.description, /Mått: B 230 × D 98 × H 82 cm/);
   assert.ok(!/via Loopa|loopa\.nu|kassan/i.test(copy.description), "ingen Loopa-länk eller kassahänvisning");
-  assert.ok(!copy.description.includes("Hämtas"));
+  assert.ok(!/Hämtas enligt|Skickas ej/.test(copy.description), "generatorns egna leveranslöften står inte kvar");
 });
 
 test("grupp-inlägget öppnar med rubrik och pris, och slutar med Loopa-länken", async () => {
@@ -70,7 +72,7 @@ test("grupp-inlägget öppnar med rubrik och pris, och slutar med Loopa-länken"
   const text = groupPostCopy(r.listing);
   const rader = text.split("\n");
   // Produktsidans titel (butik/normalize.ts titleOf), inte annonsgeneratorns rubrik: det är den sidan länken leder till.
-  assert.match(rader[0], /^Sweef Cloud 3-sits soffa i grå sammet säljes – 7.200 kr \(Gratis Frakt\)$/);
+  assert.match(rader[0], /^Sweef Cloud 3-sits soffa i grå sammet säljes – 6.500 kr$/);
   assert.match(text, /Skick: Mycket gott skick/);
   assert.match(text, /Fler bilder och köp via Loopa:\nhttps:\/\/loopa\.nu\/butik\/objekt\//);
   assert.ok(!/\n{3,}/.test(text), "inga tredubbla radbrytningar");

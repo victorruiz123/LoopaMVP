@@ -915,8 +915,19 @@ export interface BlocketPublication {
   publishedAt: string | null;
   /** Körningens steg, senast först kapade till de sista 60. */
   steps: BlocketStep[];
-  /** Hemleveransen inbakad i annonspriset. Se `TraderaPublication.shippingSek`. */
+  /**
+   * Hemleveransens belopp i kronor. På en annons med `fraktUtanfor` står det bara i texten ("fraktas för
+   * 600 kr"); på en äldre annons utan flaggan är det inbakat i priset. Se `TraderaPublication.shippingSek`.
+   */
   shippingSek?: number | null;
+  /**
+   * Sant = priset är bara möbeln, och texten säger att möbeln hämtas eller fraktas för `shippingSek`
+   * (sedan 2026-12-20). Saknas (eller falskt) på annonser publicerade före det: där är frakten inbakad i
+   * priset och texten säger att hemleveransen ingår. Se hemleverans.ts `blocketFraktIPris`.
+   */
+  fraktUtanfor?: boolean;
+  /** Omställningen av en äldre annons till frakt utanför priset (blocket/fraktombyte.ts). */
+  fraktombyte?: BlocketFraktombyte | null;
   /** Vilket möbelpris Blocket-annonsen bekräftats ligga på, mot stegen. Saknas på äldre annonser. */
   pris?: KanalPris | null;
   /** Senaste prisändringsrobotens steg (integrations/blocket/pris.ts), de sista 30. */
@@ -929,6 +940,18 @@ export interface BlocketPublication {
    * och rubrikvakten känner igen annonsen även när rubriken ändrats sedan. Saknas på äldre annonser.
    */
   innehall?: BlocketInnehall | null;
+}
+
+/** Se BlocketPublication.fraktombyte. */
+export interface BlocketFraktombyte {
+  /** När omställningen sparades på Blocket. Null = inte gjord än (bara fel bokförda). */
+  at: string | null;
+  /** Annonsens läge på Mina annonser efteråt: "Aktiv", "Granskas", "Nekad" … Null = inte läst. */
+  lage: string | null;
+  /** När läget senast lästes. */
+  lastAt: string | null;
+  fel: string | null;
+  nastaForsokAt: string | null;
 }
 
 export interface BlocketInnehall {

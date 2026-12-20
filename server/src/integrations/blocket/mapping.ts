@@ -213,22 +213,27 @@ function utanHangandeOrd(rubrik: string): string {
 }
 
 /**
- * Rubrikens slut på Blocket. Hemleveransen är inräknad i Blocket-priset (`prisMedHemleverans`), och
- * köparen ska se det redan i träfflistan — annars ser priset högt ut jämfört med en möbel som hämtas.
- * "inkl." och inte "gratis" eller "fri": texten säger vad leveransen kostar, och samma möbel är billigare
- * på en kanal där frakten läggs på i kassan.
+ * Rubrikens slut på äldre Blocket-annonser. Sedan 2026-12-20 ingår frakten inte i priset, och rubriken
+ * bär inget tillägg — hämtning eller frakt står i beskrivningen. Annonser från före det bär tillägget
+ * tills de ställts om (fraktombyte.ts), och rubrikvakterna måste känna igen båda.
  */
 export const RUBRIK_TILLAGG = ", inkl. hemleverans";
 
 /**
- * Rubriken som den står på Blocket: möbelns rubrik, kapad så att tillägget får plats, plus tillägget.
+ * Rubriken som den står på Blocket: möbelns rubrik, kapad till Blockets längd. Ett gammalt
+ * leveranstillägg tas bort om det följt med.
  * DEN ENDA VÄGEN till Blocket-rubriken — publiceringen, prisroboten, borttagningen och redigeringen
  * måste alla räkna fram samma rubrik, för det är på den de känner igen annonsen.
  */
 export function blocketRubrik(title: string): string {
-  const clean = title.replace(/\s+/g, " ").trim();
-  if (/hemleverans|fri frakt|gratis frakt/i.test(clean)) return capTitle(clean);
-  const bas = capTitle(clean, TITLE_MAX - RUBRIK_TILLAGG.length).replace(/[\s,;:.–-]+$/, "");
+  let clean = title.replace(/\s+/g, " ").trim();
+  if (clean.endsWith(RUBRIK_TILLAGG)) clean = clean.slice(0, -RUBRIK_TILLAGG.length);
+  return capTitle(clean);
+}
+
+/** Rubriken som en äldre annons (frakten i priset) bär den, med tillägget. För rubrikvakterna. */
+export function gammalBlocketRubrik(title: string): string {
+  const bas = capTitle(blocketRubrik(title), TITLE_MAX - RUBRIK_TILLAGG.length).replace(/[\s,;:.–-]+$/, "");
   return bas + RUBRIK_TILLAGG;
 }
 

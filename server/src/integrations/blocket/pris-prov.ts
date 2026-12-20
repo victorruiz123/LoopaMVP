@@ -23,11 +23,11 @@ try {
 }
 
 const { getJob } = await import("../../jobStore.js");
-const { annonsensFrakt, prisMedHemleverans } = await import("../../hemleverans.js");
+const { annonsensFrakt, blocketFraktIPris, prisMedHemleverans } = await import("../../hemleverans.js");
 const { kategoriMedRattelse } = await import("../../butik/overrides.js");
 const { kanalPrisLagen } = await import("../../priceLadder.js");
 const { adTitle } = await import("../../adContent.js");
-const { blocketRubrik } = await import("./mapping.js");
+const { rubrikPaBlocket } = await import("./pris.js");
 const { blocketBaseUrl, blocketHeadful, missingBlocketEnv, sessionFileExists } = await import("./blocket.js");
 const { ensureSession, goAndSettle, handleBankID, startBrowser } = await import("./browser.js");
 const { adIdFromUrl, blocketPrisRobotPa, driveBlocketPriceChange } = await import("./pris.js");
@@ -95,14 +95,14 @@ if (annonsUrl) {
     console.error("  ✗ Jobbet har ingen prissteg, så det finns inget pris att flytta till.\n");
     process.exit(1);
   }
-  const frakt = annonsensFrakt(job, await kategoriMedRattelse(job));
+  const frakt = blocketFraktIPris(job) ? annonsensFrakt(job, await kategoriMedRattelse(job)) : 0;
   annonspris = prisMedHemleverans(job.priceLadder.currentPrice, frakt);
   adUrl = job.blocket.url;
-  rubrik = blocketRubrik(adTitle(job));
+  rubrik = rubrikPaBlocket(job);
   const lage = kanalPrisLagen(job).find((l) => l.kanal === "blocket");
   console.log(`  Jobb:         ${job.id}`);
   console.log(`  Ligger på:    ${lage ? prisMedHemleverans(lage.bekraftat, frakt) : "?"} kr enligt kvittot (${lage?.via ?? "inget kvitto"})`);
-  forklaring = `jobbläge — möbeln ${job.priceLadder.currentPrice} kr + ${frakt} kr hemleverans`;
+  forklaring = frakt ? `jobbläge — möbeln ${job.priceLadder.currentPrice} kr + ${frakt} kr hemleverans` : "jobbläge — möbeln, frakten utanför priset";
 }
 
 console.log(`  Annons:       ${adUrl}`);

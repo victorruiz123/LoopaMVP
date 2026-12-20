@@ -52,12 +52,12 @@ ur ANNONSEN som besvarar frågan, kopierad ORDAGRANT tecken för tecken. Besvara
 citat = "". Gissa aldrig och skriv aldrig om meningen.
 
 EXEMPEL
-Annons: "Bredd: 200 cm ... Hemleverans ingår i priset."
+Annons: "Bredd: 200 cm ... Hämtas i Solna eller fraktas för 600 kr."
 Köpare: "Hej! Finns den kvar?"
 → {"typ":"finns_kvar","fragor":[]}
 
 Köpare: "Hur bred är den, och kan ni leverera?"
-→ {"typ":"fraga","fragor":[{"fraga":"Hur bred är den?","citat":"Bredd: 200 cm"},{"fraga":"Kan ni leverera?","citat":"Hemleverans ingår i priset."}]}
+→ {"typ":"fraga","fragor":[{"fraga":"Hur bred är den?","citat":"Bredd: 200 cm"},{"fraga":"Kan ni leverera?","citat":"Hämtas i Solna eller fraktas för 600 kr."}]}
 
 Köpare: "Följer det med stolar?"
 → {"typ":"fraga","fragor":[{"fraga":"Följer det med stolar?","citat":""}]}
@@ -90,8 +90,8 @@ Ingen hälsning, inget namn, ingen signatur, inga emojis.
 EXEMPEL
 Fråga: "Hur bred är den?" Mening: "Bredd: 200 cm"
 → {"svar":"Den är 200 cm bred."}
-Fråga: "Kan ni leverera till Malmö?" Mening: "Hemleverans ingår i priset."
-→ {"svar":"Ja, hemleverans ingår i priset."}
+Fråga: "Kan ni leverera?" Mening: "Hämtas i Solna eller fraktas för 600 kr."
+→ {"svar":"Ja, vi kan frakta den för 600 kr, eller så hämtar du den själv i Solna."}
 Fråga: "Är den hel?" Mening: "Granskningen hittade inga synliga skador."
 → {"svar":"Ja, vi har inte hittat några synliga skador på den."}`;
 

@@ -33,6 +33,7 @@ import path from "node:path";
 import { DATA_DIR, listJobs } from "../../jobStore.js";
 import type { ConditionJob } from "../../types.js";
 import { adTitle } from "../../adContent.js";
+import { blocketFraktIPris, SHIPPING_INCLUDED_SEK } from "../../hemleverans.js";
 import { adminEmails } from "../../admin.js";
 import { sender } from "../../notify/outbox.js";
 import { blocketBaseUrl, blocketConfigured } from "./blocket.js";
@@ -135,17 +136,19 @@ export function valjKonversationer(
 export interface Fakta {
   rubrik: string;
   beskrivning: string;
-  /** Priset som står i annonsen på Blocket, hemleveransen inräknad. */
+  /** Priset som står i annonsen på Blocket — med hemleveransen bara på en äldre annons (`hemleverans`). */
   annonsprisSek: number | null;
-  /** Säljarens golv, hemleveransen inräknad. Visas bara för människan — aldrig för AI:n. */
+  /** Säljarens golv, räknat som priset ovan. Visas bara för människan — aldrig för AI:n. */
   golvSek: number | null;
+  /** Sant = hemleveransen ingår i priset (äldre annons). Sedan 2026-12-20 står frakten i texten. */
   hemleverans: boolean;
   /** Blockets status för annonsen: null när den är aktiv, annars t.ex. "Såld". */
   annonsStatus: string | null;
 }
 
 export function faktaFor(job: ConditionJob, annonsId: string, annonsStatus: string | null): Fakta {
-  const frakt = job.blocket?.shippingSek ?? 0;
+  // Frakten räknas in bara där den är inbakad i priset (hemleverans.ts blocketFraktIPris).
+  const frakt = blocketFraktIPris(job) ? (job.blocket?.shippingSek ?? SHIPPING_INCLUDED_SEK) : 0;
   const annons = blocketAnnonserFor(job).find((a) => a.id === annonsId);
   const mobel = annons?.pris ?? job.priceLadder?.currentPrice ?? null;
   const golv = job.priceLadder?.floorPrice ?? null;

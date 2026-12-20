@@ -60,6 +60,7 @@ import { startTraderaMailWatch } from "./integrations/tradera/mailwatch.js";
 import { startBlocketVakt } from "./integrations/blocket/vakt.js";
 import { hanteraSaljarSvar } from "./saljarFraga.js";
 import { startBlocketSvar } from "./integrations/blocket/svar.js";
+import { startBlocketFraktombyte } from "./integrations/blocket/fraktombyte.js";
 import { hanteraBlocketSvar } from "./integrations/blocket/svarGodkann.js";
 import { hanteraFacebookSvar, startFacebookSvar } from "./integrations/facebook/svar.js";
 import { startFacebookFornya } from "./integrations/facebook/fornya.js";
@@ -3662,6 +3663,7 @@ void import("./notify/smsSaldo.js").then((m) => m.startaSaldoBevakning());
 // det. Av av sig själv när ingen session finns i server/.env.
 startBlocketVakt();
 startBlocketSvar();
+startBlocketFraktombyte();
 // Samma förslagsrobot för Facebook Marketplace (integrations/facebook/svar.ts). Av tills FACEBOOK_SVAR=forslag.
 startFacebookSvar();
 // Förnyar allt under "Att förnya" på Marketplace (integrations/facebook/fornya.ts). Av tills FACEBOOK_FORNYA=pa.

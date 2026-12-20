@@ -8,8 +8,10 @@
  *
  * Loopa kör hem möbeln efter köpet. Beloppet läggs på annonspriset i stället för att skickas som
  * `shippingCost` till Tradera: en fraktavgift i Traderas kassa hade lagts på en andra gång, och
- * köparen betalat 1 200 kr för en leverans som kostar 600. Därför säger annonstexten att frakten
- * ingår — den ingår i det pris som står.
+ * köparen betalat 1 200 kr för en leverans som kostar 600.
+ *
+ * SEDAN 2026-12-20 ligger frakten utanför priset på alla kanaler: Tradera tar den i kassan, Blocket och
+ * Facebook skriver i texten att möbeln hämtas eller fraktas för beloppet (`blocketFraktIPris`).
  *
  * BELOPPET BESTÄMS AV KATEGORIN (butik/delivery.ts `fraktFor`): 600 kr, soffor 700 kr sedan
  * 2026-09-29. Konstant i koden och inte miljövariabel med flit. Beloppet står i annonstexten, i
@@ -72,6 +74,22 @@ export function prisMedHemleverans(itemPrice: number, shippingSek: number): numb
  */
 export function traderaFraktSeparat(job: Pick<ConditionJob, "tradera">): boolean {
   return job.tradera?.status === "published" ? job.tradera.fraktSeparat === true : true;
+}
+
+/**
+ * Ligger frakten inbakad i Blocket-priset? Sant bara för en publicerad annons från före 2026-12-20.
+ *
+ * SEDAN 2026-12-20 INGÅR FRAKTEN INTE i priset på Blocket och Facebook: priset är möbeln, och texten
+ * säger att möbeln hämtas hos säljaren eller fraktas för beloppet. Förut stod en soffa för 600 kr som
+ * 1 300 kr med "inkl. hemleverans" i rubriken, och den jämfördes med möbler som hämtas.
+ *
+ * EN ANNONS SOM REDAN LIGGER UTE BEHÅLLER SITT SÄTT tills den ställts om (blocket/fraktombyte.ts):
+ * dess pris och text lovar att leveransen ingår, och att räkna bort frakten i prisstegen innan
+ * annonsen själv ändrats hade sänkt priset och lämnat kvar löftet. Allt som inte ligger ute — även en
+ * omläggning på väg upp — blir den nya sorten.
+ */
+export function blocketFraktIPris(job: Pick<ConditionJob, "blocket">): boolean {
+  return job.blocket?.status === "published" && job.blocket.fraktUtanfor !== true;
 }
 
 /** Priset som står i Tradera-annonsen: möbeln, plus frakten bara på en annons av den gamla sorten. */

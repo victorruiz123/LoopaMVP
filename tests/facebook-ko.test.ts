@@ -300,8 +300,8 @@ test("skarpt läge mot attrappen: Publicera trycks, adressen läses, och ett and
     assert.equal(mp?.facebookListingId, "777");
     assert.equal(attrapp.lage.marketplace.length, 1);
     const fält = attrapp.lage.marketplace[0].fields;
-    assert.equal(fält.title, "Sweef Cloud 3-sits soffa i grå sammet (Gratis Frakt)", "annonsrubriken med hemleveransen");
-    assert.equal(fält.price, "7200", "möbeln + 700 kr leverans");
+    assert.equal(fält.title, "Sweef Cloud 3-sits soffa i grå sammet", "annonsrubriken, utan leveranstillägg");
+    assert.equal(fält.price, "6500", "bara möbeln — frakten står i texten");
     assert.equal(fält.category, "Möbler");
     assert.equal(fält.condition, "Använd – i gott skick");
     assert.ok(!/loopa\.nu/.test(fält.description), "ingen Loopa-länk i Marketplace-beskrivningen");

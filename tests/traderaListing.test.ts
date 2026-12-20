@@ -282,17 +282,25 @@ test("saknade mått sägs rakt ut i stället för att rubriken tyst uteblir", ()
  * Testet ligger här därför att det är HÄR jobbfixturen bor, och därför att pariteten bara betyder
  * något som en jämförelse mellan de två.
  */
-test("Blocket-annonsen bär samma leveranslöfte som Tradera-annonsen", () => {
-  const text = buildBlocketDescription(job());
-  assert.match(text, /Hemleverans ingår i priset\./);
-  assert.match(text, /budfirma kör möbeln hem till din dörr efter köpet/);
-  assert.match(text, new RegExp(`Hemleveransen kostar ${SHIPPING_INCLUDED_SEK} kr och är redan inräknad`));
-  assert.match(text, /Avhämtning erbjuds inte/);
+test("Blocket-annonsen: priset är möbeln, och texten säger hämtas eller fraktas (2026-12-20)", () => {
+  const text = buildBlocketDescription(job(), undefined, { ort: "Solna" });
+  assert.match(text, new RegExp(`Hämtas i Solna eller fraktas för ${SHIPPING_INCLUDED_SEK} kr\\.`));
+  assert.match(text, /Du kan hämta möbeln själv i Solna/);
+  assert.match(text, /Frakten ingår inte i priset\./);
+  assert.doesNotMatch(text, /ingår i priset\.|inräknad|Avhämtning erbjuds inte/);
+  // Utan känd ort: ingen gissad plats.
+  assert.match(buildBlocketDescription(job()), /^Hämtas eller fraktas för/m);
 });
 
-test("texten skriver ut exakt den frakt publiceringen bakar in i priset", () => {
-  assert.match(buildBlocketDescription(job(), 700), /Hemleveransen kostar 700 kr och är redan inräknad/);
+test("texten skriver ut exakt den frakt publiceringen räknar med", () => {
+  assert.match(buildBlocketDescription(job(), 700), /fraktas för 700 kr/);
   assert.doesNotMatch(buildBlocketDescription(job(), 700), /600 kr/);
+});
+
+test("en äldre Blocket-annons som inte ställts om behåller löftet att leveransen ingår", () => {
+  const text = buildBlocketDescription(job(), 700, { iPris: true });
+  assert.match(text, /Hemleverans ingår i priset\./);
+  assert.match(text, /Hemleveransen kostar 700 kr och är redan inräknad/);
 });
 
 test("varken Blocket- eller Tradera-annonsen skriver ut att Loopa är säljaren", () => {
@@ -323,7 +331,8 @@ test("skillnaden mot Tradera-texten är renderingen, länken till infosidan och 
     .replace(INFO_STYCKE, "")
     .replace(/<p>(<strong>)?Loopa-ID:[\s\S]*$/, "")
     .replace(/Loopas AI har granskat möbeln från (.+?) och hittade/, "Granskningen av möbeln från $1 hittade");
-  const text = buildBlocketDescription(job());
+  // Leveransstycket är det enda som skiljer: Blocket har sedan 2026-12-20 frakten utanför priset.
+  const text = buildBlocketDescription(job(), undefined, { iPris: true });
   assert.ok(!text.includes("<"), "Blockets fält är ren text — ingen märkning ska följa med");
   /**
    * Normaliseringen förlåter exakt två saker, och båda ÄR renderingen: HTML-taggarna (som `<li>`,
@@ -354,8 +363,8 @@ test("en ny Tradera-annons säger att hemleveransen tillkommer i kassan, och vad
   assert.match(html, /Avhämtning erbjuds inte/);
 });
 
-test("Blocket och äldre Tradera-annonser säger att leveransen ingår, och vad som händer efter köpet", () => {
-  assert.match(buildBlocketDescription(job()), /Hemleverans ingår i priset\./);
+test("äldre Blocket- och Tradera-annonser säger att leveransen ingår, och vad som händer efter köpet", () => {
+  assert.match(buildBlocketDescription(job(), undefined, { iPris: true }), /Hemleverans ingår i priset\./);
   const html = renderAdHtml(traderaAdBlocks(job(), undefined, false));
   assert.match(html, /Hemleverans ingår i priset\./);
   assert.match(html, new RegExp(`Hemleveransen kostar ${SHIPPING_INCLUDED_SEK} kr och är redan inräknad`));

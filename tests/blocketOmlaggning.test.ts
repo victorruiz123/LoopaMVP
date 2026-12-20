@@ -129,7 +129,10 @@ test("veckans sänkning: Blocket-annonsen tas ner och läggs upp igen med det S�
   assert.deepEqual(attrapp.lage.borttagna, [{ id: GAMMALT_ID, skal: null }], "den gamla annonsen togs ner");
   assert.deepEqual(attrapp.lage.markeradeSalda, []);
   assert.deepEqual(attrapp.lage.redigeringar, [], "priset ändrades INTE på den gamla annonsen");
-  assert.equal(attrapp.lage.formular?.pris, String(2040 + FRAKT), "den nya annonsen bär det SÄNKTA priset (möbel + frakt)");
+  assert.equal(attrapp.lage.formular?.pris, "2040", "den nya annonsen bär det SÄNKTA priset — bara möbeln sedan 2026-12-20");
+  assert.equal(job.blocket!.fraktUtanfor, true, "den nya annonsen har frakten i texten");
+  assert.match(job.blocket!.innehall?.beskrivning ?? "", /fraktas för 600 kr/);
+  assert.doesNotMatch(job.blocket!.innehall?.rubrik ?? "", /hemleverans/);
   assert.equal(attrapp.lage.bilder.length, 2, "alla bilder");
   assert.equal(attrapp.lage.paket?.includes("Bas"), true, "gratispaketet");
   assert.equal(attrapp.lage.publicerad, true);
@@ -187,7 +190,7 @@ test("en köpare har skrivit till Blocket-annonsen: den ligger kvar, och den nya
 
   assert.deepEqual(attrapp.lage.borttagna, [], "den gamla annonsen med konversationen rördes inte");
   assert.equal(attrapp.lage.publicerad, true, "den nya gick upp");
-  assert.equal(attrapp.lage.formular?.pris, String(2040 + FRAKT), "med det SÄNKTA priset");
+  assert.equal(attrapp.lage.formular?.pris, "2040", "med det SÄNKTA priset, utan frakt");
   assert.equal(job.blocket!.status, "published");
   assert.notEqual(job.blocket!.url, `${attrapp.bas}/${GAMMALT_ID}`);
   assert.equal(job.blocket!.pris!.bekraftat, 2040);

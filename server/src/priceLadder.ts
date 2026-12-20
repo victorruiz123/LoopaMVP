@@ -35,7 +35,7 @@
 
 import { getJob, listJobs, persist } from "./jobStore.js";
 import { getTraderaLage, traderaConfigured, updateTraderaPrice, type TraderaLage } from "./integrations/tradera/tradera.js";
-import { annonsensFrakt, prisMedHemleverans, traderaFraktbyteVantar, traderaFraktSeparat } from "./hemleverans.js";
+import { annonsensFrakt, blocketFraktIPris, prisMedHemleverans, traderaFraktbyteVantar, traderaFraktSeparat } from "./hemleverans.js";
 import { kategoriMedRattelse } from "./butik/overrides.js";
 import { store } from "./butik/store.js";
 import { loopaIdFor } from "./loopaId.js";
@@ -355,7 +355,8 @@ export function kanalPrisLagen(job: ConditionJob): KanalPrisLage[] {
       // Synkront med flit: kanalen ÄR publicerad, så beloppet står på publiceringen (eller är
       // grundbeloppet för äldre annonser) och kategorin behöver aldrig slås upp.
       // 0 på en Tradera-annons där frakten tas i kassan: annonspriset är då möbelpriset.
-      frakt: kanal === "tradera" && traderaFraktSeparat(job) ? 0 : annonsensFrakt(job, null),
+      // 0 på en Blocket-annons från 2026-12-20: frakten står i texten, inte i priset.
+      frakt: (kanal === "tradera" ? !traderaFraktSeparat(job) : blocketFraktIPris(job)) ? annonsensFrakt(job, null) : 0,
     });
   }
   return lagen;
@@ -608,7 +609,8 @@ export async function synkaKanaler(
     frakt ??= annonsensFrakt(job, await kategoriMedRattelse(job));
     // Tradera från 2026-11-19 tar frakten i kassan: där är annonspriset bara möbeln. Äldre Tradera-
     // annonser och Blocket har frakten i priset (hemleverans.ts traderaFraktSeparat).
-    const kanalensFrakt = kanal === "tradera" && traderaFraktSeparat(job) ? 0 : frakt;
+    // Blocket från 2026-12-20 har frakten i texten, inte i priset (hemleverans.ts blocketFraktIPris).
+    const kanalensFrakt = (kanal === "tradera" ? !traderaFraktSeparat(job) : blocketFraktIPris(job)) ? frakt : 0;
     const annonspris = prisMedHemleverans(mal, kanalensFrakt);
     const liggerPa = prisMedHemleverans(kp.bekraftat, kanalensFrakt);
 
@@ -651,7 +653,8 @@ export async function synkaKanaler(
         }
         if (laggOm) {
           // En ny Tradera-annons tar alltid frakten i kassan (tradera/publish.ts): priset är möbeln.
-          const nyAnnons = kanal === "tradera" ? mal : annonspris;
+          // Detsamma på Blocket sedan 2026-12-20 (blocket/publish.ts): frakten står i texten.
+          const nyAnnons = mal;
           const om: KanalOmlaggning = {
             nedtagenAt: iso(now),
             tidigareUrl: pub.url ?? null,
@@ -719,7 +722,7 @@ export async function synkaKanaler(
       if (utfall.status === "andrad") {
         pub.pris = nyttKanalPris(mal, kanal === "tradera" ? "api" : "robot", now);
         resultat.flyttade.push(kanal);
-        console.info(`[pris-steg] ${job.id.slice(0, 8)} ${KANALNAMN[kanal]} ${liggerPa} → ${annonspris} kr (annonspris${kanalensFrakt ? " med frakt" : ", frakten i kassan"})`);
+        console.info(`[pris-steg] ${job.id.slice(0, 8)} ${KANALNAMN[kanal]} ${liggerPa} → ${annonspris} kr (annonspris${kanalensFrakt ? " med frakt" : ", frakten utanför priset"})`);
       } else if (utfall.status === "senare") {
         kp.fel = utfall.skal;
         kp.felAt = iso(now);
@@ -773,7 +776,7 @@ async function mejlaOmManuellt(job: ConditionJob, lage: KanalPrisLage, annonspri
   const id = loopaIdFor(job.id);
   const titel = adTitle(job) || id;
   const body = [
-    `${lage.namn}-annonsen för "${titel}" (${id}) ska ligga på ${annonspris} kr (${lage.frakt ? `möbeln ${lage.borVara} kr plus hemleverans` : "hemleveransen tas som frakt i Traderas kassa"}),`,
+    `${lage.namn}-annonsen för "${titel}" (${id}) ska ligga på ${annonspris} kr (${lage.frakt ? `möbeln ${lage.borVara} kr plus hemleverans` : "frakten ingår inte i priset"}),`,
     `men servern kan inte ändra den själv: ${lage.fel ?? "okänt skäl"}`,
     "",
     lage.url ? `Annonsen: ${lage.url}` : `Annonsen har ingen sparad adress — leta upp den på ${lage.namn}.`,

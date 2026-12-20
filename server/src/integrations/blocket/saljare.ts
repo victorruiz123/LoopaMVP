@@ -127,3 +127,72 @@ export async function skrivSaljarensPostnummer(
   await spara(job).catch(() => undefined);
   return true;
 }
+
+/**
+ * Orten möbeln står i — det "Hämtas i …" i annonstexten skriver ut (sedan 2026-12-20, då frakten
+ * slutade ingå i priset på Blocket och Facebook och köparen fick välja att hämta själv).
+ *
+ * SAMMA TVÅ STÄLLEN SOM POSTNUMRET, i samma ordning: kontots `user_metadata.adress.ort` (vår egen
+ * registrering) och sedan profilradens `location` (Vips). `location` är fritext ("Enskede, Stockholm"),
+ * och den står kvar som den är — den är just ett område.
+ *
+ * BARA ORTEN, ALDRIG GATUADRESSEN. Annonsen är publik; adressen lämnas till köparen efter köpet.
+ *
+ * Cachas per konto en timme, även när svaret är null: Facebook-avstämningen bygger annonsen för varje
+ * jobb på servern vid varje varv, och ett anrop till Supabase per jobb och varv vore utan nytta.
+ */
+const ortCache = new Map<string, { ort: string | null; at: number }>();
+const ORT_CACHE_MS = 60 * 60 * 1000;
+
+/** Ett ortnamn som går att skriva i en mening: inga siffror (ett postnummer i fältet), högst 40 tecken. */
+export function stadaOrt(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const ort = raw.replace(/\d+/g, " ").replace(/\s+/g, " ").replace(/^[\s,]+|[\s,]+$/g, "").trim();
+  if (!ort || ort.length > 40) return null;
+  // "STOCKHOLM" och "stockholm" skrivs som "Stockholm"; "Enskede, Stockholm" lämnas som det står.
+  return ort === ort.toUpperCase() || ort === ort.toLowerCase()
+    ? ort.toLowerCase().replace(/(^|[\s,-])(\p{L})/gu, (_, f: string, b: string) => f + b.toUpperCase())
+    : ort;
+}
+
+export async function ortForAnvandare(userId: string): Promise<string | null> {
+  const cachad = ortCache.get(userId);
+  if (cachad && Date.now() - cachad.at < ORT_CACHE_MS) return cachad.ort;
+  const nyckel = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (!nyckel) return null;
+  const headers = { apikey: nyckel, Authorization: `Bearer ${nyckel}` };
+  let ort: string | null = null;
+  let svarade = false;
+  try {
+    const res = await fetch(`${supabaseUrl()}/auth/v1/admin/users/${encodeURIComponent(userId)}`, { headers, signal: AbortSignal.timeout(5000) });
+    if (res.ok) {
+      svarade = true;
+      const body = (await res.json()) as { user_metadata?: { adress?: { ort?: unknown } | null } | null };
+      ort = stadaOrt(body.user_metadata?.adress?.ort);
+    }
+  } catch {
+    // Profilen nedan är en egen väg.
+  }
+  if (!ort) {
+    try {
+      const url = `${supabaseUrl()}/rest/v1/profiles?select=location&user_id=eq.${encodeURIComponent(userId)}&limit=1`;
+      const res = await fetch(url, { headers, signal: AbortSignal.timeout(5000) });
+      if (res.ok) {
+        svarade = true;
+        const rader = (await res.json()) as Array<{ location?: unknown }>;
+        ort = Array.isArray(rader) ? stadaOrt(rader[0]?.location) : null;
+      }
+    } catch {
+      // Ingen ort — texten skriver "Hämtas" utan plats.
+    }
+  }
+  // Ett nätfel cachas inte: nästa varv ska få försöka igen.
+  if (svarade) ortCache.set(userId, { ort, at: Date.now() });
+  return ort;
+}
+
+/** Orten möbeln hämtas i, eller null när den inte går att få fram. */
+export async function saljarensOrt(job: ConditionJob): Promise<string | null> {
+  const agare = ownerIdOf(job);
+  return agare ? ortForAnvandare(agare).catch(() => null) : null;
+}
