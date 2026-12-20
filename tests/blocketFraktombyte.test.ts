@@ -2,7 +2,7 @@
 // små byggstenarna runt den: vilken sort en annons är, orten i "Hämtas i …" och leveransmeningen.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fraktombyteVantar, nastaSteg, prisEfterOmbyte } from "../server/src/integrations/blocket/fraktombyte.js";
+import { fraktombyteVantar, godkant, nastaSteg, prisEfterOmbyte, publiktSynlig } from "../server/src/integrations/blocket/fraktombyte.js";
 import { blocketFraktIPris } from "../server/src/hemleverans.js";
 import { stadaOrt } from "../server/src/integrations/blocket/saljare.js";
 import { hamtaEllerFrakt } from "../server/src/adContent.js";
@@ -85,4 +85,16 @@ test("leveransmeningen: hämtas i orten eller fraktas för beloppet, aldrig en g
     "Du kan hämta möbeln själv i Solna, eller få den hemkörd av en budfirma för 600 kr — då väljer du leveranstid via SMS. Frakten ingår inte i priset.",
   ]);
   assert.equal(hamtaEllerFrakt(null, 700)[0], "Hämtas eller fraktas för 700 kr.");
+});
+
+test("Aktiv på Mina annonser räcker inte: den publika sidan måste svara (uppmätt 2026-12-20)", async () => {
+  assert.equal(godkant("Aktiv", true), "Aktiv");
+  assert.equal(godkant("Aktiv", false), "Granskas", "publik 404 = ändringen granskas");
+  assert.equal(godkant("Aktiv", null), "Granskas", "går det inte att avgöra väntar vi");
+  assert.equal(godkant("Nekad", false), "Nekad");
+  const svar = (status: number) => (async () => new Response(null, { status })) as unknown as typeof fetch;
+  assert.equal(await publiktSynlig("https://www.blocket.se/1", svar(404)), false);
+  assert.equal(await publiktSynlig("https://www.blocket.se/1", svar(301)), true);
+  assert.equal(await publiktSynlig("https://www.blocket.se/1", svar(503)), null);
+  assert.equal(await publiktSynlig(null, svar(200)), null);
 });

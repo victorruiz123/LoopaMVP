@@ -10,7 +10,8 @@
  * förut av skäl som inte gick att se i förväg. Därför:
  *
  *   - Varje varv gör HÖGST EN omställning.
- *   - Nästa tas först när den förra står som "Aktiv" på Mina annonser. "Granskas" = vänta.
+ *   - Nästa tas först när den förra står som "Aktiv" på Mina annonser OCH den publika sidan svarar
+ *     (`publiktSynlig`). "Granskas", eller en publik 404, = vänta.
  *   - En "Nekad" STOPPAR allt: ingen fler ställs om, och admin får ett brev. Att fortsätta hade
  *     riskerat att få fler annonser nekade för samma sak.
  *
@@ -96,6 +97,28 @@ function bokfor(job: ConditionJob, andring: Partial<BlocketFraktombyte>): void {
   pub.fraktombyte = { at: null, lage: null, lastAt: null, fel: null, nastaForsokAt: null, ...(pub.fraktombyte ?? {}), ...andring };
 }
 
+/**
+ * Syns annonsen publikt? Uppmätt 2026-12-20: direkt efter en redigering visade Mina annonser "Aktiv"
+ * medan den publika sidan svarade 404 — ändringen låg i Blockets granskning. Godkänd är den först när
+ * den publika adressen svarar igen. Null = gick inte att avgöra (nätfel).
+ */
+export async function publiktSynlig(url: string | null | undefined, hamta: typeof fetch = fetch): Promise<boolean | null> {
+  if (!url) return null;
+  try {
+    const res = await hamta(url, { redirect: "manual", headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(10_000) });
+    if (res.status === 404 || res.status === 410) return false;
+    return res.status < 400 ? true : null;
+  } catch {
+    return null;
+  }
+}
+
+/** "Aktiv" räknas bara när den publika sidan också svarar; annars granskas ändringen fortfarande. */
+export function godkant(lage: string | null, synlig: boolean | null): string | null {
+  if (lage !== "Aktiv") return lage;
+  return synlig === true ? "Aktiv" : "Granskas";
+}
+
 /** Läser annonsens läge på Mina annonser. Står den bland de aktiva men läget inte gick att läsa: "Aktiv". */
 async function lasLaget(job: ConditionJob): Promise<string | null> {
   const id = adIdFromUrl(job.blocket?.url);
@@ -150,7 +173,7 @@ export async function korFraktombyte(now = Date.now()): Promise<string> {
   const job = steg.job;
   if (steg.slag === "las") {
     try {
-      const lage = await lasLaget(job);
+      const lage = godkant(await lasLaget(job), await publiktSynlig(job.blocket?.url));
       bokfor(job, { lage, lastAt: new Date(now).toISOString() });
       await persist(job);
       if (lage === "Nekad") await brevOmNekad(job);
@@ -172,10 +195,12 @@ export async function korFraktombyte(now = Date.now()): Promise<string> {
   const utfall = await redigeraBlocketAnnons(job, undefined, { skarp: true, fraktombyte: { pris } });
   const tid = new Date(now).toISOString();
   if (utfall.status === "klar") {
-    bokfor(job, { at: tid, lage: utfall.lage ?? null, lastAt: tid, fel: null, nastaForsokAt: null });
+    // Läget direkt efter Spara säger inte om ändringen är godkänd: den läses om senare (steget "las").
+    const lage = utfall.lage === "Nekad" ? "Nekad" : godkant(utfall.lage ?? null, await publiktSynlig(job.blocket?.url));
+    bokfor(job, { at: tid, lage, lastAt: tid, fel: null, nastaForsokAt: null });
     await persist(job);
-    if (utfall.lage === "Nekad") await brevOmNekad(job);
-    return `${job.id.slice(0, 8)} omställd ("${fore}" → ${pris} kr, ${utfall.lage ?? "läge okänt"})`;
+    if (lage === "Nekad") await brevOmNekad(job);
+    return `${job.id.slice(0, 8)} omställd ("${fore}" → ${pris} kr, ${lage ?? "läge okänt"})`;
   }
   bokfor(job, { fel: utfall.detalj, nastaForsokAt: new Date(now + OMFORSOK_MS).toISOString() });
   await persist(job);
