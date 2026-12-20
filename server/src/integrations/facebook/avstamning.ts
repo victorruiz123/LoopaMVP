@@ -129,6 +129,9 @@ export function bedom(rubrik: string, pris: number, agare: Map<string, Set<strin
   const ingar = leveransenIngar(rad);
   const inbakad = ingar ? (mobel.frakt ?? 0) : 0;
   if (pris === mobel.pris + inbakad) return ingar ? { slag: "ratta", mobel } : { slag: "ratt" };
+  // Rubriken säger att frakten ingår men priset är redan möbelns: samma Facebook-annons kan stå i flera
+  // poster, och en av dem hann rättas (2026-12-20). Texten ska fortfarande skrivas om.
+  if (ingar && pris === mobel.pris) return { slag: "ratta", mobel };
   if (pris < mobel.pris + inbakad) return { slag: "lagre", mobel };
   if (pris > mobel.taket + inbakad) return { slag: "over_taket", mobel };
   return { slag: "ratta", mobel };
@@ -347,8 +350,9 @@ async function korAvstamning(opts: { skarp?: boolean; logga?: boolean }): Promis
           await page.getByLabel(/^(Titel|Title)$/i).or(page.locator(FB.marketplace.title)).first().waitFor({ state: "visible", timeout: 10_000 }).catch(() => undefined);
           await page.waitForTimeout(1000);
           const visat = prisetIFaltet(await priceShown(page, FB.marketplace.price));
-          // Rubriken säger att frakten ingår, så priset som står är möbeln plus frakten.
-          const minst = mobel.pris + mobel.frakt;
+          // Rubriken säger att frakten ingår, så priset som står är möbeln plus frakten — eller redan bara
+          // möbeln, när samma Facebook-annons rättats via en annan post. Under möbelpriset rörs den inte.
+          const minst = mobel.pris;
           if (visat !== null && visat < minst) {
             res.rader.push(`${vad}: ${visat} kr är lägre än Loopas ${minst} kr — rörs inte.`);
             continue;

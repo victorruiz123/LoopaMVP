@@ -528,6 +528,7 @@ test("avstämningen: bara sänkningar, bara entydiga rubriker", () => {
   assert.equal(avstamning.bedom(inkl, 1300, agare, f).slag, "ratta", "det äldre tillägget likaså");
   assert.equal(avstamning.bedom(gratis, 1500, agare, f).slag, "ratta", "en sänkning som inte nått ut");
   assert.equal(avstamning.bedom(gratis, 900, agare, f).slag, "lagre", "under möbel + frakt kan vara satt för hand");
+  assert.equal(avstamning.bedom(gratis, 700, agare, f).slag, "ratta", "priset redan möbelns men rubriken gammal: texten skrivs om");
   assert.equal(avstamning.bedom(gratis, 1700, agare, f).slag, "over_taket");
   assert.equal(avstamning.bedom("Stol", 700, agare, f).slag, "ratt", "möbelpriset utan tillägg är det som gäller");
   assert.equal(avstamning.bedom("Stol", 900, agare, f).slag, "ratta");
