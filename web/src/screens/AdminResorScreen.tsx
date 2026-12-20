@@ -562,6 +562,8 @@ const KLICK_NAMN: Record<string, string> = {
   publicera: "Sälj med Loopa",
   publicera_bekrafta: "Bekräftade försäljningen",
   publicera_avbryt: "Avbröt försäljningen",
+  avsikt_salja: "Vill sälja (fotostart)",
+  avsikt_kika: "Kikar bara (fotostart)",
 };
 
 const FEL_NAMN: Record<string, string> = {

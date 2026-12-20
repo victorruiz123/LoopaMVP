@@ -181,6 +181,8 @@ export const KLICK = new Set([
   "publicera_bekrafta",
   "publicera_avbryt",
   "massproductions_val",
+  "avsikt_salja",
+  "avsikt_kika",
 ]);
 
 /**

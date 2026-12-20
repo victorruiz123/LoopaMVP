@@ -153,6 +153,13 @@ export const PHOTO_GUIDE: Record<string, Translation> = {
   },
   "Lägg till 1 bild till": { en: "Add 1 more photo", fr: "Ajouter 1 photo de plus" },
   "Lägg till {antal} bilder till": { en: "Add {antal} more photos", fr: "Ajouter {antal} photos de plus" },
+  "Vill du sälja din möbel?": { en: "Do you want to sell your furniture?", fr: "Voulez-vous vendre votre meuble ?" },
+  "Berätta gärna vad du vill göra, så vet vi hur vi kan hjälpa dig bäst.": {
+    en: "Let us know what you'd like to do, so we know how to help you best.",
+    fr: "Dites-nous ce que vous souhaitez faire, pour que nous puissions mieux vous aider.",
+  },
+  "Ja, jag vill sälja": { en: "Yes, I want to sell", fr: "Oui, je veux vendre" },
+  "Jag vill bara kika på tjänsten": { en: "I just want to look around", fr: "Je veux juste découvrir le service" },
   "Lämna fotograferingen?": { en: "Leave the photo session?", fr: "Quitter la prise de photos ?" },
   "Du har {antal} bilder som inte är skickade. De sparas inte om du lämnar.": {
     en: "You have {antal} photos that haven't been sent. They won't be saved if you leave.",
