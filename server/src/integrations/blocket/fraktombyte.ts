@@ -216,6 +216,9 @@ export function startBlocketFraktombyte(): () => void {
     try {
       const rad = await korFraktombyte();
       if (rad !== "inget kvar att ställa om") console.info(`[blocket-fraktombyte] ${rad}`);
+      // Köparsvaren (svar.ts) går också var 15:e minut och höll låset på exakt samma sekund varje varv
+      // (2026-12-20). Ett upptaget varv prövas därför om efter fyra minuter i stället för om en kvart.
+      if (rad === "en annan Blocket-körning pågår") setTimeout(() => void varv(), 4 * 60 * 1000).unref();
     } catch (err) {
       console.warn(`[blocket-fraktombyte] varvet föll — ${felText(err)}`);
     } finally {
