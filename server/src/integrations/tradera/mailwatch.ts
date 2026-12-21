@@ -87,7 +87,7 @@ export interface TraderaPost extends TraderaMail {
   /** Loopa-id:t på möbeln mejlet gällde, när vi kunde koppla det. */
   loopaId: string | null;
   /** Vad vi gjorde. Läses i panelen; "redan-sald" och "okand-annons" är lika viktiga som "sald". */
-  outcome: "sald" | "redan-sald" | "okand-annons" | "noterad" | "betald" | "betald-fel";
+  outcome: "sald" | "redan-sald" | "okand-annons" | "noterad" | "betald" | "betald-fel" | "upplagd-igen";
   outcomeNote: string | null;
   /**
    * Ordern ett "Betalt objekt"-mejl blev, och hur köparen nåddes. Bara på `betald`.
@@ -353,6 +353,11 @@ async function actOn(mail: TraderaMail, jobs: ConditionJob[]): Promise<Omit<Trad
   const job = matchJob(mail, jobs);
   const loopaId = job ? loopaIdFor(job.id) : null;
 
+  if (mail.kind === "osald" && job && loopaId) {
+    const { laggUppOsaldIgen } = await import("./osald.js");
+    const ut = await laggUppOsaldIgen(job, loopaId, mail.itemId ?? null);
+    return { ...mail, loopaId, outcome: ut.outcome, outcomeNote: ut.outcomeNote };
+  }
   if (mail.kind !== "sald") {
     return { ...mail, loopaId, outcome: "noterad", outcomeNote: job ? null : "Kunde inte koppla mejlet till en annons hos oss." };
   }
@@ -411,6 +416,7 @@ const KIND_LABEL: Record<TraderaMailKind, string> = {
   betald: "Betald på Tradera",
   fraga: "Fråga på Tradera",
   bud: "Nytt bud på Tradera",
+  osald: "Gick ut osåld på Tradera",
   ovrigt: "Tradera",
 };
 
@@ -442,6 +448,10 @@ async function notify(post: TraderaPost): Promise<void> {
       ? post.outcome === "sald"
         ? `Möbeln ${post.loopaId} är nu markerad som såld i Loopa.`
         : `Loopa gjorde INGET: ${post.outcomeNote ?? post.outcome}.`
+      : post.kind === "osald"
+        ? post.outcome === "upplagd-igen"
+          ? (post.outcomeNote ?? "Upplagd igen.")
+          : `Loopa lade INTE upp den igen: ${post.outcomeNote ?? post.outcome}`
       : post.kind === "fraga"
         ? `Frågan: ${post.excerpt}`
         : post.excerpt,

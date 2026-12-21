@@ -26,7 +26,7 @@
  * `betald` är "Betalt objekt"-mejlet: köparen har betalat, och det bär orderspecifikationen med
  * köparens namn, adress och telefon (orderspec.ts). Det är det mejlet som blir en order hos oss.
  */
-export type TraderaMailKind = "sald" | "betald" | "fraga" | "bud" | "ovrigt";
+export type TraderaMailKind = "sald" | "betald" | "fraga" | "bud" | "osald" | "ovrigt";
 
 export interface RawMail {
   messageId: string;
@@ -104,6 +104,8 @@ export function classify(subject: string, body: string): TraderaMailKind {
 
   // "Betalt objekt" först: kroppen säger "Köparen X har betalat", och det är ett annat besked än "såld".
   if (/^\s*betalt objekt\b/.test(s) || /\bordern är betald\b/.test(b)) return "betald";
+  // "Osålt objekt: <rubrik> (<nummer>)" — annonsen gick ut utan köpare och läggs upp igen (osald.ts).
+  if (/^\s*osålt objekt\b/.test(s)) return "osald";
   // "Utan bud" innehåller ordet bud. Det som INTE hände avgörs före det som hände.
   if (notSold.test(s)) return "ovrigt";
   if (soldWords.test(s)) return "sald";

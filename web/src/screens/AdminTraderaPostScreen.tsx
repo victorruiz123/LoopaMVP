@@ -168,7 +168,7 @@ export default function AdminTraderaPostScreen({ onOpenAd }: { onOpenAd?: (loopa
 }
 
 function etikett(kind: TraderaPostKind): string {
-  return kind === "sald" ? "Såld" : kind === "betald" ? "Betald" : kind === "fraga" ? "Fråga" : kind === "bud" ? "Bud" : "Övrigt";
+  return kind === "sald" ? "Såld" : kind === "betald" ? "Betald" : kind === "fraga" ? "Fråga" : kind === "bud" ? "Bud" : kind === "osald" ? "Osåld" : "Övrigt";
 }
 
 function farg(kind: TraderaPostKind): string | undefined {
@@ -189,6 +189,8 @@ function utfall(p: TraderaPost): string {
         : (p.outcomeNote ?? "Betald");
     case "betald-fel":
       return p.outcomeNote ?? "Betald, men ingen order skapad";
+    case "upplagd-igen":
+      return p.outcomeNote ?? "Upplagd igen";
     default:
       return p.loopaId ? `Gäller ${p.loopaId}` : (p.outcomeNote ?? "Noterad");
   }

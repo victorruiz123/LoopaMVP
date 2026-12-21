@@ -1366,7 +1366,7 @@ export interface AnnonsAndring {
 
 // ---- Tradera-posten (GET /api/admin/tradera-post) ----
 
-export type TraderaPostKind = "sald" | "betald" | "fraga" | "bud" | "ovrigt";
+export type TraderaPostKind = "sald" | "betald" | "fraga" | "bud" | "osald" | "ovrigt";
 
 /** Ett Tradera-mejl som bevakaren läst, och vad den gjorde. Se server/src/integrations/tradera/mailwatch.ts. */
 export interface TraderaPost {
@@ -1381,7 +1381,7 @@ export interface TraderaPost {
   excerpt: string;
   url: string | null;
   loopaId: string | null;
-  outcome: "sald" | "redan-sald" | "okand-annons" | "noterad" | "betald" | "betald-fel";
+  outcome: "sald" | "redan-sald" | "okand-annons" | "noterad" | "betald" | "betald-fel" | "upplagd-igen";
   outcomeNote: string | null;
   handledAt: string | null;
   seenAt: string;
