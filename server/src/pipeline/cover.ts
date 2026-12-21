@@ -79,7 +79,35 @@ export async function presentableImages(
 ): Promise<CapturedImage[]> {
   const measured = await Promise.all(images.map((img) => measure(img, originalsDir)));
   const usable = measured.filter((m) => m.usable).map((m) => m.image);
-  return coverFirst(usable.length > 0 ? usable : images, coverImageId);
+  const visas = usable.length > 0 ? usable : images;
+  // Små bilder och smala remsor ser ut som skärmdumpar i ett annonsflöde (Mio 446×362, Istikbal 945×2048).
+  // De faller bara när annonsen ändå har tillräckligt många hela foton kvar — och omslaget står alltid kvar.
+  const formade = await Promise.all(visas.map(async (img) => ({ img, ok: img.id === coverImageId || (await annonsformat(img, originalsDir)) })));
+  const hela = formade.filter((f) => f.ok).map((f) => f.img);
+  return coverFirst(hela.length >= MIN_ANNONSBILDER ? hela : visas, coverImageId);
+}
+
+/** Kortsidan under detta ser suddig ut i en annons. Videobildrutorna är 960 eller större. */
+const MIN_KORTSIDA = 600;
+/** Höjden mer än så här gånger bredden: en beskuren stående remsa. Liggande bilder får vara breda (en soffa framifrån). */
+const MAX_FORHALLANDE = 2;
+/** Så många bilder måste finnas kvar för att små och smala ska få falla. */
+const MIN_ANNONSBILDER = 3;
+const format = new Map<string, boolean>();
+
+async function annonsformat(image: CapturedImage, originalsDir: string): Promise<boolean> {
+  const abs = path.join(originalsDir, image.path);
+  const cached = format.get(abs);
+  if (cached !== undefined) return cached;
+  try {
+    const { width, height } = await sharp(abs).metadata();
+    if (!width || !height) return true;
+    const ok = Math.min(width, height) >= MIN_KORTSIDA && height / width <= MAX_FORHALLANDE;
+    format.set(abs, ok);
+    return ok;
+  } catch {
+    return true;
+  }
 }
 
 /**

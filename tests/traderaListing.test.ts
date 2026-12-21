@@ -127,7 +127,7 @@ test("annonsen upprepar inte vem som säljer, men säger att det är en AI som t
   assert.doesNotMatch(html, /Säljs av Loopa/);
   assert.doesNotMatch(html, /Annonsen är skriven av Loopa/);
   // Att en AI gjort granskningen står kvar — nere vid skicket, där siffran den kom fram till står.
-  assert.match(html, /Loopas AI har granskat möbeln från 2 håll och hittade/);
+  assert.match(html, /Loopas AI har granskat möbeln från 2 håll och noterade/);
 });
 
 /**
@@ -140,7 +140,7 @@ test("den andra besiktningen nämns bara när den gjorts", () => {
   assert.doesNotMatch(buildDescription(job()), /två gånger/);
   const granskad = job();
   granskad.result!.reviewed = true;
-  assert.match(buildDescription(granskad), /granskat möbeln från 2 håll, två gånger, och hittade/);
+  assert.match(buildDescription(granskad), /granskat möbeln från 2 håll, två gånger, och noterade/);
 });
 
 /**
@@ -148,11 +148,12 @@ test("den andra besiktningen nämns bara när den gjorts", () => {
  * skick — Mycket bra skick" — vilket läser som två olika bedömningar av samma möbel. Kvar står det
  * ord som enligt sin egen typ är skrivet för en köpare (types.ts: fyra publika skickord).
  */
-test("skicket står med ETT skickord, och motiveringen under", () => {
+test("skicket står med ETT skickord, utan betygets motivering", () => {
   const html = buildDescription(job());
   assert.match(html, /Skick: Mycket bra skick/);
   assert.doesNotMatch(html, /Gott begagnat skick/, "betygets interna etikett ska inte stå bredvid det publika ordet");
-  assert.match(html, /Ett par ytliga repor/, "motiveringen ska följa med, inte bara betyget");
+  // Beslut 2026-12-21: annonsen talar inte ner skicket med ett helhetsomdöme — skadelistan räcker.
+  assert.doesNotMatch(html, /Ett par ytliga repor/, "betygets motivering står inte i annonsen");
 });
 
 test("annonsgeneratorns egen skicktext hålls utanför — den har inte sett besiktningen", () => {
@@ -167,9 +168,9 @@ test("varje skada står utskriven, numrerad som på annonsen", () => {
   const html = buildDescription(
     job({ damages: [dmg({ id: "a" }), dmg({ id: "b", type: "stain", part: "benet", description: "En fläck." })] }),
   );
-  assert.match(html, /hittade 2 skador/);
+  assert.match(html, /och noterade:/);
   assert.match(html, /<ol>/, "numrerad lista — samma nummer som nålarna på kortet");
-  assert.match(html, /Repa på bordsskiva, vänstra hörnet \(måttlig\)\. En repa på cirka 4 cm\./);
+  assert.match(html, /Repa på bordsskiva, vänstra hörnet \(mindre\)\. En repa på cirka 4 cm\./);
   assert.match(html, /Fläck på benet/);
 });
 
@@ -177,9 +178,7 @@ test("en skada säljaren avvisat följer inte med till annonsen", () => {
   const html = buildDescription(
     job({ damages: [dmg({ id: "a" }), dmg({ id: "b", sellerAction: "rejected", description: "Avvisad av säljaren." })] }),
   );
-  assert.match(html, /hittade 1 skada:/);
-  // Antalet står på ETT ställe numera. Stod det kvar i en ingress också kunde de två räkna olika.
-  assert.equal((html.match(/1 skada/g) ?? []).length, 1, "skadeantalet sägs en gång, inte två");
+  assert.match(html, /noterade en sak:/);
   assert.doesNotMatch(html, /Avvisad av säljaren/);
 });
 
@@ -330,7 +329,7 @@ test("skillnaden mot Tradera-texten är renderingen, länken till infosidan och 
   const html = renderAdHtml(traderaAdBlocks(job(), undefined, false))
     .replace(INFO_STYCKE, "")
     .replace(/<p>(<strong>)?Loopa-ID:[\s\S]*$/, "")
-    .replace(/Loopas AI har granskat möbeln från (.+?) och hittade/, "Granskningen av möbeln från $1 hittade");
+    .replace(/Loopas AI har granskat möbeln från (.+?) och noterade/, "Granskningen av möbeln från $1 noterade");
   // Leveransstycket är det enda som skiljer: Blocket har sedan 2026-12-20 frakten utanför priset.
   const text = buildBlocketDescription(job(), undefined, { iPris: true });
   assert.ok(!text.includes("<"), "Blockets fält är ren text — ingen märkning ska följa med");
@@ -359,7 +358,7 @@ test("en ny Tradera-annons säger att hemleveransen tillkommer i kassan, och vad
   assert.match(html, new RegExp(`Hemleverans ${SHIPPING_INCLUDED_SEK} kr tillkommer i kassan\\.`));
   assert.match(html, /Priset gäller möbeln/);
   assert.doesNotMatch(html, /ingår i priset|inräknad i priset/, "ett pris utan frakt får inte säga att frakten ingår");
-  assert.match(html, /budfirma kör möbeln hem till din dörr efter köpet/);
+  assert.match(html, /budfirma kör möbeln hem till din dörr inom Stockholms län efter köpet/);
   assert.match(html, /Avhämtning erbjuds inte/);
 });
 

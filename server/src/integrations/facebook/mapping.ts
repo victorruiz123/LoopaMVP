@@ -21,6 +21,7 @@ import path from "node:path";
 import { adImages, adTitle, hamtaEllerFrakt } from "../../adContent.js";
 import { saljarensOrt } from "../blocket/saljare.js";
 import { jobToProduct } from "../../butik/normalize.js";
+import { annonsensBeskrivning } from "../../annonsSkick.js";
 import { annonstext, hamta, medRattelser, tillampaPaProdukt } from "../../butik/overrides.js";
 import { fraktFor } from "../../butik/delivery.js";
 import { baseUrl } from "../../butik/seo.js";
@@ -57,7 +58,7 @@ export interface FacebookListing {
   /** Priset i annonsen, i hela kronor: bara möbeln. Frakten står i texten. */
   price: number;
   grade: ConditionGrade | null;
-  /** Loopas skicketikett, t.ex. "Gott begagnat skick". Null när besiktningen saknar betyg. */
+  /** Det publika skickordet, t.ex. "Mycket bra skick" (samma som Tradera och Blocket). Null utan betyg. */
   conditionLabel: string | null;
   /** Generatorns stycke om möbeln, kapat. Aldrig omskrivet. */
   description: string;
@@ -116,7 +117,7 @@ export async function facebookListingFor(rajob: ConditionJob): Promise<ListingRe
   const dir = path.join(jobDir(job.id), "originals");
 
   const text = annonstext(job, overstyrning);
-  const description = shortDescription(text?.description ?? "");
+  const description = shortDescription(annonsensBeskrivning(text?.description ?? "", product.condition?.defectCount ?? 0));
 
   const dims = product.dimensions;
   const cm = (mm: number | null) => (typeof mm === "number" && Number.isFinite(mm) && mm > 0 ? Math.round(mm / 10) : null);
@@ -133,7 +134,8 @@ export async function facebookListingFor(rajob: ConditionJob): Promise<ListingRe
       title,
       price: Math.round(price),
       grade: product.condition?.grade ?? null,
-      conditionLabel: product.condition?.label ?? null,
+      // Samma skickord som Tradera och Blocket visar — inte Loopas interna etikett ("Slitet skick").
+      conditionLabel: product.condition?.canonical ?? null,
       description,
       brand: product.brand,
       model: product.model,

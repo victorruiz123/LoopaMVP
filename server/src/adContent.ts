@@ -26,10 +26,11 @@ import { damageStands } from "./pipeline/grade.js";
 import { jobDir } from "./jobStore.js";
 import { presentableImages } from "./pipeline/cover.js";
 import { TYPE_LABELS } from "./damageLabels.js";
+import { ANNONS_ALLVAR, annonsensBeskrivning, annonsensMatt, lugnSkadebeskrivning } from "./annonsSkick.js";
 import { loopaIdFor } from "./loopaId.js";
 import { annonsensFrakt } from "./hemleverans.js";
 import { categorySlugOf } from "./butik/normalize.js";
-import type { AdBlock, AdRun, CapturedImage, ConditionJob, Damage, ListingAttribute, Severity } from "./types.js";
+import type { AdBlock, AdRun, CapturedImage, ConditionJob, Damage, ListingAttribute } from "./types.js";
 
 /**
  * Annonsen som block (typerna står i types.ts). `strong` finns för att skicket och rubrikerna ska gå
@@ -103,11 +104,8 @@ export interface AdOptions {
   namnaLoopa?: boolean;
 }
 
-// Allvarsgraden står mitt i en mening i annonstexten och är gemen därför; skadetyperna inleder sin
-// rad och kommer ur den delade tabellen, som annonsens chatt läser samma etiketter ur.
-const SEVERITY_LABELS: Record<Severity, string> = {
-  S1: "mindre", S2: "måttlig", S3: "stor", S4: "kritisk",
-};
+// Skadetyperna inleder sin rad och kommer ur den delade tabellen, som annonsens chatt läser samma
+// etiketter ur. Allvarsgraden står i annonsSkick.ts (ANNONS_ALLVAR).
 
 /**
  * Hur en köpare känner igen ett mått bland specifikationerna.
@@ -242,13 +240,18 @@ export function composeAd(job: ConditionJob, options: AdOptions): AdBlock[] {
    * i måtten, specifikationerna och skadelistan; det som blir kvar annars är ett löfte vi inte kan
    * hålla. Blir ingenting kvar utelämnas stycket — resten av annonsen beskriver möbeln ändå.
    */
-  const beskrivning = options.delivery ? utanLeveransloften(card.listing.description) : card.listing.description;
+  const beskrivning = annonsensBeskrivning(
+    options.delivery ? utanLeveransloften(card.listing.description) : card.listing.description,
+    damages.length,
+  );
   if (beskrivning) blocks.push(paragraph([{ text: beskrivning }]));
 
   // Måtten för sig. De avgör om möbeln passar där den ska stå, och ska inte behöva letas fram ur en
   // lista där de ligger mellan träslag och årsmodell.
-  const dimensions = card.attributes.filter((a) => DIMENSION_HINT.test(a.key) || DIMENSION_HINT.test(a.label));
-  const rest = card.attributes.filter((a) => !dimensions.includes(a));
+  // Rimlighetskontrollerade (annonsSkick.ts): enheter rättade, bordsmått på stolar och omöjliga sittdjup borta.
+  const attributes = annonsensMatt(card.attributes, categorySlugOf(job));
+  const dimensions = attributes.filter((a) => DIMENSION_HINT.test(a.key) || DIMENSION_HINT.test(a.label));
+  const rest = attributes.filter((a) => !dimensions.includes(a));
   blocks.push(paragraph([{ text: "Mått", strong: true }]));
   if (dimensions.length > 0) {
     blocks.push(attributeList(dimensions));
@@ -259,7 +262,7 @@ export function composeAd(job: ConditionJob, options: AdOptions): AdBlock[] {
         paragraph([
           {
             text:
-              "Måtten är uppskattade utifrån typiska mått för möbeltypen och inte belagda mot någon källa." +
+              "Måtten är ungefärliga." +
               // "Fråga säljaren" är fel tilltal i en annons där Loopa ÄR säljaren — köparen skulle
               // leta efter en tredje part som inte finns. Samma rad, riktad till rätt motpart.
               (options.loopaSells ? " Fråga oss om de exakta måtten." : " Fråga säljaren om de exakta måtten."),
@@ -296,7 +299,8 @@ export function composeAd(job: ConditionJob, options: AdOptions): AdBlock[] {
       { text: `Skick: ${grade ? grade.canonicalCondition : "bedömt utifrån bilderna"}`, strong: true },
     ]),
   );
-  if (grade?.rationale) blocks.push(paragraph([{ text: grade.rationale }]));
+  // Betygets motivering ("tydligt allmänt slitage", "tydligt använd med 1 synlig skada") står INTE här
+  // sedan 2026-12-21: annonsen talar inte ner skicket, den räknar bara upp skadorna (annonsSkick.ts).
   // Annonsgeneratorns egen skicktext (`card.listing.conditionText`) står AVSIKTLIGT inte här.
   // Den skrivs av en modell som sett bilderna men inte besiktningen, och den skriver därför saker
   // som "fint begagnat skick utan synliga skador" på en möbel där besiktningen just räknat upp sex.
@@ -322,7 +326,7 @@ export function composeAd(job: ConditionJob, options: AdOptions): AdBlock[] {
     blocks.push(
       paragraph([
         {
-          text: `${granskning}hittade ${damages.length} ${damages.length === 1 ? "skada" : "skador"}:`,
+          text: `${granskning}noterade${damages.length === 1 ? " en sak" : ""}:`,
           strong: true,
         },
       ]),
@@ -413,7 +417,7 @@ export function composeAd(job: ConditionJob, options: AdOptions): AdBlock[] {
         paragraph([
           {
             text:
-              "En budfirma kör möbeln hem till din dörr efter köpet, och du väljer leveranstid via SMS. " +
+              "En budfirma kör möbeln hem till din dörr inom Stockholms län efter köpet, och du väljer leveranstid via SMS. " +
               `Priset gäller möbeln; hemleveransen på ${frakt} kr läggs till som frakt när du betalar. ` +
               "Avhämtning erbjuds inte.",
           },
@@ -611,9 +615,11 @@ export async function adImages(job: ConditionJob): Promise<CapturedImage[]> {
 export function adTitle(job: ConditionJob): string {
   const card = job.result?.listing?.result;
   if (!card) return "";
-  return (
-    card.listing.title || [card.identity.brand, card.identity.exactProduct].filter(Boolean).join(" ")
-  ).trim();
+  // Ett "modellnamn" som bara är en punkt gav rubriker som "Chilli ." — sådana tecken stryks.
+  return (card.listing.title || [card.identity.brand, card.identity.exactProduct].filter(Boolean).join(" "))
+    .replace(/(^|\s)[.,;:\-–—]+(?=\s|$)/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function paragraph(runs: AdRun[]): AdBlock {
@@ -636,8 +642,8 @@ function attributeList(attributes: ListingAttribute[]): AdBlock {
 function describeDamage(damage: Damage): string {
   const head = [TYPE_LABELS[damage.type], damage.part].filter(Boolean).join(" på ");
   const where = damage.semanticLocation ? `, ${damage.semanticLocation}` : "";
-  const severity = SEVERITY_LABELS[damage.severity];
-  return `${head}${where} (${severity}). ${damage.description}`.trim();
+  const severity = ANNONS_ALLVAR[damage.severity];
+  return `${head}${where}${severity ? ` (${severity})` : ""}. ${lugnSkadebeskrivning(damage.description)}`.trim();
 }
 
 function escapeHtml(text: string): string {

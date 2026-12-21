@@ -35,7 +35,7 @@ test("annonsen byggs ur produktsidans projektion: titel, möbelpris, skick, uppm
   assert.equal(l.loopaId, loopaIdFor(job.id));
   assert.equal(l.price, 6500, "bara möbeln sedan 2026-12-20 — frakten står i texten");
   assert.equal(l.deliveryFeeSek, 700);
-  assert.equal(l.conditionLabel, "Mycket gott skick");
+  assert.equal(l.conditionLabel, "Mycket bra skick", "samma publika skickord som Tradera och Blocket");
   assert.equal(l.grade, "B");
   assert.equal(l.brand, "Sweef");
   assert.equal(l.categorySlug, "soffor");
@@ -56,7 +56,7 @@ test("Marketplace-texten bär skick, pris, mått, uppmaningen och adressen — r
   assert.ok(copy.title.length <= 99);
   assert.equal(copy.title, "Sweef Cloud 3-sits soffa i grå sammet", "inget leveranstillägg i rubriken");
   assert.ok(!/hemleverans/i.test(marketplaceCopy({ ...r.listing, deliveryFeeSek: null }).title), "inget löfte utan hemleverans");
-  assert.match(copy.description, /Skick: Mycket gott skick/);
+  assert.match(copy.description, /Skick: Mycket bra skick/);
   assert.match(copy.description, /Pris: 6.500 kr/);
   assert.match(copy.description, /^Hämtas eller fraktas för 700 kr\. Frakten ingår inte i priset\.$/m);
   assert.ok(!/fraktas/.test(marketplaceCopy({ ...r.listing, deliveryFeeSek: null }).description), "ingen frakt utan hemleverans");
@@ -73,7 +73,7 @@ test("grupp-inlägget öppnar med rubrik och pris, och slutar med Loopa-länken"
   const rader = text.split("\n");
   // Produktsidans titel (butik/normalize.ts titleOf), inte annonsgeneratorns rubrik: det är den sidan länken leder till.
   assert.match(rader[0], /^Sweef Cloud 3-sits soffa i grå sammet säljes – 6.500 kr$/);
-  assert.match(text, /Skick: Mycket gott skick/);
+  assert.match(text, /Skick: Mycket bra skick/);
   assert.match(text, /Fler bilder och köp via Loopa:\nhttps:\/\/loopa\.nu\/butik\/objekt\//);
   assert.ok(!/\n{3,}/.test(text), "inga tredubbla radbrytningar");
 });
