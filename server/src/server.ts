@@ -416,6 +416,16 @@ async function handleDeleteJob(id: string, res: ServerResponse) {
   // 3. Märkningen som gör annonsen borta överallt utom i panelen.
   await markJobRemoved(id, "seller");
 
+  // 4. Blocket och Facebook. Förut stannade borttagningen vid Tradera, och möbeln låg kvar till salu
+  //    på Blocket (Bellus, Volang, Remo, Rosentorp 2026-12). Blocket köas — roboten kan vara upptagen
+  //    och säljaren ska inte vänta på en webbläsare — och Facebook blir en uppgift i panelen.
+  try {
+    const { taNerUtanforTradera } = await import("./atgardsko.js");
+    await taNerUtanforTradera(job, "säljaren tog bort annonsen");
+  } catch (err) {
+    console.error(`[atgardsko] ${loopaId}: Blocket/Facebook kunde inte köas efter borttagningen:`, err instanceof Error ? err.message : err);
+  }
+
   // Rutnätet cachar lagret i 30 sekunder. Utan det här ligger möbeln kvar till salu i butiken en
   // halv minut efter att säljaren tagit bort den.
   try {
@@ -3663,6 +3673,7 @@ void import("./notify/smsSaldo.js").then((m) => m.startaSaldoBevakning());
 // det. Av av sig själv när ingen session finns i server/.env.
 startBlocketVakt();
 startBlocketSvar();
+void import("./atgardsko.js").then((m) => m.startAtgardsko());
 startBlocketFraktombyte();
 // Samma förslagsrobot för Facebook Marketplace (integrations/facebook/svar.ts). Av tills FACEBOOK_SVAR=forslag.
 startFacebookSvar();

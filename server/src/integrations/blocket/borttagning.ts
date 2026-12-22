@@ -418,7 +418,10 @@ export type TaNerUtfall = { status: "nere" } | { status: "senare"; skal: string 
  * och den gamla ligger kvar på det gamla priset. "senare" = roboten var upptagen. "har-meddelanden" =
  * en köpare har skrivit till annonsen, så den togs inte ner (meddelanden.ts).
  */
-export async function taNerBlocketAnnons(job: ConditionJob): Promise<TaNerUtfall> {
+export async function taNerBlocketAnnons(
+  job: ConditionJob,
+  val: { kontrolleraMeddelanden?: boolean } = {},
+): Promise<TaNerUtfall> {
   const pub = job.blocket;
   if (!pub || pub.status !== "published") throw new Error("Annonsen ligger inte uppe på Blocket enligt jobbet.");
   if (!pub.url) throw new Error("Blocket-annonsens adress saknas på jobbet, så roboten hittar den inte.");
@@ -450,7 +453,12 @@ export async function taNerBlocketAnnons(job: ConditionJob): Promise<TaNerUtfall
       throw err;
     }
     await handleBankID(session.page, session.context, logga);
-    const r = await driveBlocketBorttagning(session.page, { adUrl: pub.url, title: rubrikPaBlocket(job), dryRun: false }, logga);
+    // En borttagen möbel (åtgardsko.ts) tas ner även om en köpare skrivit; omläggningen låter den ligga.
+    const r = await driveBlocketBorttagning(
+      session.page,
+      { adUrl: pub.url, title: rubrikPaBlocket(job), dryRun: false, kontrolleraMeddelanden: val.kontrolleraMeddelanden },
+      logga,
+    );
     if (await saveSessionIfReal(session.context).catch(() => false)) logga("Sessionen sparades om", "ok", {});
     if (r.status === "har-meddelanden") return { status: "har-meddelanden", skal: r.meddelanden?.skal ?? "Annonsen har meddelanden." };
     return { status: "nere" };
